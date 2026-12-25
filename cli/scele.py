@@ -101,10 +101,11 @@ def save_cache(cache):
 def keychain_set(user, password):
     if not IS_MAC:
         return False
-    r = subprocess.run(
-        ["security", "add-generic-password", "-a", user, "-s", KEYCHAIN_SERVICE, "-w", password, "-U"],
-        capture_output=True,
-    )
+    # Sent as input, because every program can read another one's command line.
+    # In hex, so no character in the password needs quoting.
+    account = user.replace("\\", "\\\\").replace('"', '\\"')
+    command = f'add-generic-password -a "{account}" -s "{KEYCHAIN_SERVICE}" -X {password.encode().hex()} -U\n'
+    r = subprocess.run(["security", "-i"], input=command, capture_output=True, text=True)
     return r.returncode == 0
 
 
