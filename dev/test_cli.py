@@ -11,6 +11,7 @@ import unittest
 import urllib.request
 from argparse import Namespace
 from pathlib import Path
+from unittest import mock
 
 MOCK = "http://127.0.0.1:8765"
 os.environ["SCELE_URL"] = MOCK
@@ -60,6 +61,23 @@ class ConfigFileTest(unittest.TestCase):
         scele.save_json(path, {"token": "t"})
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(scele.load_json(path, {}), {"token": "t"})
+
+
+class KeychainTest(unittest.TestCase):
+    def test_the_password_is_not_on_a_command_line(self):
+        # Every program on the Mac can read the command lines of the others.
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append((args, kwargs.get("input")))
+            return Namespace(returncode=0)
+
+        with mock.patch.object(scele, "IS_MAC", True), mock.patch.object(scele.subprocess, "run", run):
+            self.assertTrue(scele.keychain_set('we"ird\\user', "s3cret pw"))
+        args, sent = calls[0]
+        self.assertNotIn("s3cret pw", " ".join(args))
+        self.assertEqual(sent, 'add-generic-password -a "we\\"ird\\\\user" -s "scele-cli" -X '
+                               + "s3cret pw".encode().hex() + " -U\n")
 
 
 class TokenTest(unittest.TestCase):
