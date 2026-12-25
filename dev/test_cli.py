@@ -37,6 +37,31 @@ class NamesTest(unittest.TestCase):
         self.assertTrue(name.endswith(".pdf"))
 
 
+class ConfigFileTest(unittest.TestCase):
+    def test_a_new_config_file_is_never_readable_by_others(self):
+        # The file holds your login token, so it must not exist with a looser mode even for a moment.
+        path = scele.CONFIG_DIR / "mode-check.json"
+        path.unlink(missing_ok=True)
+        old_umask = os.umask(0o022)
+        real_chmod = scele.os.chmod
+        scele.os.chmod = lambda *a, **k: None  # what the file gets when it is created
+        try:
+            scele.save_json(path, {"token": "t"})
+        finally:
+            scele.os.chmod = real_chmod
+            os.umask(old_umask)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_an_older_config_file_is_made_private(self):
+        path = scele.CONFIG_DIR / "mode-check-old.json"
+        scele.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}")
+        os.chmod(path, 0o644)
+        scele.save_json(path, {"token": "t"})
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(scele.load_json(path, {}), {"token": "t"})
+
+
 class TokenTest(unittest.TestCase):
     def test_a_failed_download_does_not_print_the_token(self):
         cli = login()
