@@ -346,6 +346,8 @@ if (SHOTS && !LIMITED) {
 ok(tba.some((f) => /UTS - Midterm exam\/Summary\.html$/.test(f)) && /not opened the review/.test(indexHtml), 'an exam with review closed saves the grade and says why');
 ok(tba.some((f) => /\/Instructions \d+\.pdf$/.test(f)) && tba.some((f) => /\/marked-\d+\.pdf$/.test(f)), 'assignment attachments and feedback files are saved next to the page');
 ok(tba.some((f) => /Announcements\/.+\.html$/.test(f)), 'forum topics are saved');
+const topics = Object.keys(saved).filter((f) => f.startsWith(T) && /Announcements\/.+\.html$/.test(f)).map((f) => saved[f]);
+ok(topics.some((h) => /Old link/.test(h)) && !topics.some((h) => /javascript:/i.test(h)), 'the saved copy drops javascript: links');
 ok((await forbidden()).length === 0, `never opens a page that starts a quiz attempt (${JSON.stringify(await forbidden())})`);
 ok(((await storage('archived')).archived?.attempts || []).includes(7001), 'remembers which quiz attempts are saved');
 await until(async () => Object.keys((await storage('downloaded')).downloaded || {}).length >= Object.keys(saved).length - 20, 10000);

@@ -107,7 +107,7 @@ function pageShell({ title, course, source, body, at = now() }) {
 export async function snapshot(doc, { title, course, source, dir, pick = null }) {
   const main = (pick && doc.querySelector(pick)) || doc.querySelector('#region-main [role="main"], [role="main"], #region-main, main') || doc.body;
   const root = main.cloneNode(true);
-  root.querySelectorAll('script, style, noscript, iframe, link, .questionflag, .questionflagsavebutton, .accesshide, .sr-only, .visually-hidden, .skip-links, [data-region="drawer"], .modal, .action-menu, .editing_move, input[type="hidden"], input[type="submit"], button')
+  root.querySelectorAll('script, style, noscript, iframe, object, embed, base, meta, link, .questionflag, .questionflagsavebutton, .accesshide, .sr-only, .visually-hidden, .skip-links, [data-region="drawer"], .modal, .action-menu, .editing_move, input[type="hidden"], input[type="submit"], button')
     .forEach((n) => n.remove());
   root.querySelectorAll('form').forEach((f) => { const d = doc.createElement('div'); d.append(...f.childNodes); f.replaceWith(d); });
   root.querySelectorAll('input, select, textarea').forEach((n) => n.setAttribute('disabled', ''));
@@ -152,8 +152,11 @@ export async function snapshot(doc, { title, course, source, dir, pick = null })
         attachments.push({ url: clean, path });
       }
       a.setAttribute('href', encodeURI(path));
-    } else {
+    } else if (/^(https?|mailto):/i.test(abs)) {
       a.setAttribute('href', abs);
+    } else {
+      // A javascript: or data: link would run in the saved page, which opens from your disk.
+      a.removeAttribute('href');
     }
   }
   const body = root.innerHTML;
