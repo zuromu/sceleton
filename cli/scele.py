@@ -80,8 +80,12 @@ def load_json(path, default):
 
 def save_json(path, data):
     CONFIG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.write_text(json.dumps(data, indent=2))
-    os.chmod(path, 0o600)  # only you can read your token
+    # Only you can read your token: a new file is created that way, not
+    # opened to everyone for a moment first.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(data, indent=2))
+    os.chmod(path, 0o600)  # an older file keeps its mode when it is opened
 
 
 def load_cache():
