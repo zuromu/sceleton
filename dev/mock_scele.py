@@ -338,7 +338,7 @@ def page_forum(m):
 
 def page_discuss(d):
     return f"""<h1>Discussion {d}</h1><div class="forum-post-container"><div class="author-info"><a href="#">Pak Dosen</a></div>
-      <time datetime="2026-11-20T10:00:00+07:00">20 Nov</time><div class="post-content-container"><p>Post number {d}. Please read the attached file.</p>
+      <time datetime="2026-11-20T10:00:00+07:00">20 Nov</time><div class="post-content-container"><p>Post number {d}. Please read the attached file. <a href="javascript:alert('scele link')">Old link</a></p>
       <a href="{BASE}/pluginfile.php/9/mod_forum/attachment/{d}/notes-{d}.pdf">notes-{d}.pdf</a></div></div>"""
 
 
