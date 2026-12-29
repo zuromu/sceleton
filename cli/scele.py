@@ -113,10 +113,14 @@ def keychain_get(user):
     if not IS_MAC:
         return None
     r = subprocess.run(
-        ["security", "find-generic-password", "-a", user, "-s", KEYCHAIN_SERVICE, "-w"],
+        ["security", "find-generic-password", "-a", user, "-s", KEYCHAIN_SERVICE, "-g"],
         capture_output=True, text=True,
     )
-    return r.stdout.strip() if r.returncode == 0 else None
+    # -w would give a password like "geheimü" as bare hex, and not say so. -g marks it with 0x.
+    found = re.search(r'^password: (?:0x([0-9A-F]+)|"(.*)"$)', r.stderr, re.M)
+    if not found:
+        return None
+    return bytes.fromhex(found[1]).decode() if found[1] else found[2]
 
 
 def keychain_delete(user):

@@ -79,6 +79,19 @@ class KeychainTest(unittest.TestCase):
         self.assertEqual(sent, 'add-generic-password -a "we\\"ird\\\\user" -s "scele-cli" -X '
                                + "s3cret pw".encode().hex() + " -U\n")
 
+    def test_a_password_comes_back_as_it_was_saved(self):
+        # What `security` really prints for these, on macOS 27.
+        for printed, password in [
+            ('password: "plain pw"', "plain pw"),
+            ('password: "c3bc"', "c3bc"),
+            ('password: 0x67656865696DC3BC  "geheim\\303\\274"', "geheimü"),
+            ('password: 0x71756F2274655C6261636B  "quo"te\\134back"', 'quo"te\\back'),
+            ("security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.", None),
+        ]:
+            run = lambda *a, **k: Namespace(returncode=0, stdout="", stderr=printed + "\n")
+            with mock.patch.object(scele, "IS_MAC", True), mock.patch.object(scele.subprocess, "run", run):
+                self.assertEqual(scele.keychain_get("ahmad"), password)
+
 
 class TokenTest(unittest.TestCase):
     def test_a_failed_download_does_not_print_the_token(self):
