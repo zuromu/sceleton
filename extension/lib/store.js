@@ -10,6 +10,7 @@
 //   inbox      { items: [...], unread, lastNotifiedId, at }
 //   grades     { list: [...], at, details: { [courseId]: {...} } }
 //   done       { [eventId]: true }               deadlines you ticked off yourself
+//   planned    { [alarm name]: true }            reminders still to be sent
 //   downloaded { [fileKey]: timestamp }
 //   vaultMarks { [path]: fingerprint }  what was last written for a notes app (see lib/vault.js)
 //   vaultCoursesDone  when the course pages were last written
