@@ -102,7 +102,7 @@ export async function syncContents(courses, { maxAge = 2 * 3600, force = false }
   await pool(due, 3, async (c) => {
     if (unavailable) return;
     try {
-      const { sections, via } = await scele.getContents(c.id);
+      const { sections, via } = await scele.getContents(c.id, { before: saved.contents?.[c.id]?.sections, force });
       results.push({ c, sections, via });
     } catch (e) {
       if (e instanceof scele.Unavailable) unavailable = true;

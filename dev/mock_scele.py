@@ -15,6 +15,7 @@ password "pw". Extra endpoints for tests:
     POST /__dev/logout                    end every session
     POST /__dev/set-release?tag=v9.9.0    pretend a new Sceleton version is out
     GET  /__dev/forbidden                 quiz attempt pages anyone opened (must stay empty)
+    GET  /__dev/folders                   folder pages anyone opened
 """
 
 import html
@@ -24,7 +25,7 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 PORT = 8765
 BASE = f"http://127.0.0.1:{PORT}"
@@ -171,9 +172,12 @@ for _ in (0, 1):
     add_module(107, 1, {"id": nid(), "name": "Reading", "modname": "page"})
     add_module(107, 1, {"id": nid(), "name": "Notes", "modname": "resource", "contents": [file("notes.pdf", 9_000)]})
 add_module(107, 1, {"id": nid(), "name": "Emoji \U0001F468\u200d\U0001F4BB\u200b", "modname": "page"})
+add_module(107, 1, {"id": nid(), "name": "Past exams", "modname": "folder", "inline": True, "contents": [file("UTS 2025.pdf", 9_000)]})
+add_module(107, 1, {"id": nid(), "name": "Slides", "modname": "resource", "contents": [file("Week 1 \u2013 Intro.pdf", 9_000)]})
 add_module(107, 1, {"id": nid(), "name": "Questions", "modname": "forum", "topics": [(81, "Tugas 1"), (82, "Tugas 1"), (404, "Gone"), (83, "Tugas 2")]})
 ATTEMPTS = {a["id"]: m for m in (QUIZ2, MIDTERM, *CLASH) for a in m["attempts"]}
 FORBIDDEN = []  # quiz pages that start or change an attempt
+FOLDERS = []  # folder pages anyone opened
 RELEASE = {"tag": "v0.0.1"}  # the "latest release" Sceleton sees; /__dev/set-release changes it
 
 GRADES = {101: "88.40", 102: "91.25", 103: "-", 104: "79.50", 105: "84.00", 106: "-", 91: "A-", 92: "B+"}
@@ -263,6 +267,12 @@ header b{{color:#0f6cbf;font-size:20px}} main{{max-width:960px;margin:0 auto;pad
 <body><header><b>SCeLE</b><span>Fakultas Ilmu Komputer UI (test server)</span>{user}</header><main id="region-main" role="main">{body}</main></body></html>"""
 
 
+def folder_tree(m):
+    # Built like Moodle's: each file links to its own address, which holds the path.
+    links = "".join(f'''<li><span class="fp-filename-icon"><a href="{BASE}/pluginfile.php/{m['id']}/mod_folder/content/0{quote(f['filepath'] + f['filename'])}?forcedownload=1"><span class="fp-icon"></span><span class="fp-filename">{html.escape(f['filename'])}</span></a></span></li>''' for f in m.get("contents", []))
+    return f'''<div class="filemanager"><ul><li><div class="fp-filename-icon"><span class="fp-icon"></span><span class="fp-filename">{html.escape(m['name'] if m.get('inline') else '')}</span></div><ul>{links}</ul></li></ul></div>'''
+
+
 def page_course(cid):
     c = next((x for x in COURSES + PAST if x["id"] == cid), None)
     secs = ""
@@ -270,6 +280,9 @@ def page_course(cid):
         acts = ""
         for m in s["modules"]:
             mod = m["modname"]
+            if m.get("inline"):  # a folder shown open on the course page has no link of its own
+                acts += f'<li class="activity {mod} modtype_{mod}" id="module-{m["id"]}" data-id="{m["id"]}">{folder_tree(m)}</li>'
+                continue
             acts += f"""<li class="activity activity-wrapper {mod} modtype_{mod}" id="module-{m['id']}" data-for="cmitem" data-id="{m['id']}">
               <div class="activity-item"><div class="activityname">
                 <a href="{BASE}/mod/{mod}/view.php?id={m['id']}" class="aalink stretched-link"><span class="instancename">{html.escape(m['name'])}<span class="accesshide "> {mod.title()}</span></span></a>
@@ -295,6 +308,9 @@ def page_activity(mod, mid):
     cid, s, m = find_module(mid)
     if not m:
         return "<h1>Not found</h1>"
+    if mod == "folder":
+        FOLDERS.append(mid)
+        return f"<h1>{html.escape(m['name'])}</h1>{folder_tree(m)}"
     e = next((x for x in EVENTS if x["url"].endswith(f"id={mid}")), None)
     due = datetime.fromtimestamp(e["timesort"], JAKARTA).strftime("%A, %d %B %Y, %H:%M") if e else "No due date"
     return f"""<h1>{html.escape(m['name'])}</h1>
@@ -404,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/my/")
         if u.path == "/login/index.php":
             return self.send(layout("Log in", LOGIN_FORM.format(token=secrets.token_hex(4))))
-        if u.path in ("/__dev/release", "/__dev/forbidden") and not sesskey:
+        if u.path in ("/__dev/release", "/__dev/forbidden", "/__dev/folders") and not sesskey:
             sesskey = "dev"
         if not sesskey:
             if u.path.startswith("/pluginfile.php"):
@@ -421,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/mod/resource/view.php" and q.get("redirect"):
             cid, s, m = find_module(int(q["id"]))
             f = (m or {}).get("contents", [{}])[0]
-            return self.redirect(f"/pluginfile.php/{m['id']}/mod_resource/content/0/{f.get('filename', 'file.pdf')}")
+            return self.redirect(f"/pluginfile.php/{m['id']}/mod_resource/content/0/{quote(f.get('filename', 'file.pdf'))}")
         if u.path.startswith("/mod/quiz/") and u.path.split("/")[-1] in ("startattempt.php", "attempt.php", "processattempt.php", "summary.php"):
             FORBIDDEN.append(self.path)
             return self.send(layout("Quiz", "<h1>Attempt started</h1>", sesskey))
@@ -449,6 +465,8 @@ class Handler(BaseHTTPRequestHandler):
                              "application/json", headers={"Access-Control-Allow-Origin": "*"})
         if u.path == "/__dev/forbidden":
             return self.send(FORBIDDEN, "application/json")
+        if u.path == "/__dev/folders":
+            return self.send(FOLDERS, "application/json")
         if u.path.startswith("/mod/") and u.path.endswith("/view.php"):
             mod = u.path.split("/")[2]
             return self.send(layout("Activity", page_activity(mod, int(q.get("id", 0))), sesskey))

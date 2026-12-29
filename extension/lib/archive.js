@@ -68,7 +68,7 @@ export function pluginfileName(url) {
   }
 }
 
-const isPluginfile = (href) => /\/pluginfile\.php\//.test(href);
+export const isPluginfile = (href) => /\/pluginfile\.php\//.test(href);
 
 // A path as a link: encodeURI would leave the # of "C# notes.pdf" alone.
 const linkTo = (path) => path.split('/').map(encodeURIComponent).join('/');

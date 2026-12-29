@@ -12,7 +12,7 @@
 import * as scele from './scele.js';
 import * as data from './data.js';
 import { makeZip } from './zip.js';
-import { readQuiz } from './archive.js';
+import { readQuiz, isPluginfile, pluginfileName } from './archive.js';
 import { now, rel, safeName, freeName, fmtSize, moduleLabel, DAY } from './util.js';
 
 const stampFmt = new Intl.DateTimeFormat('en-GB', {
@@ -138,6 +138,7 @@ export async function collectCourse(course, { db, settings, details = true, onPr
 // ------------------------------------------------------------ 2. files for the zip
 
 function nameFromResponse(r, fallback) {
+  if (isPluginfile(r.url)) return pluginfileName(r.url); // the header garbles letters like the dash in "Week 1 – Intro.pdf"
   const cd = r.headers.get('content-disposition') || '';
   const m = cd.match(/filename\*=(?:UTF-8'')?([^;]+)/i) || cd.match(/filename="?([^";]+)"?/i);
   if (m) {
