@@ -38,6 +38,30 @@ class NamesTest(unittest.TestCase):
         self.assertTrue(name.endswith(".pdf"))
 
 
+class PrintingTest(unittest.TestCase):
+    def test_square_brackets_from_scele_are_printed_and_not_taken_as_style(self):
+        event = {"timesort": 1, "activityname": "[wajib] Kuis [/] 1", "modulename": "quiz", "course": {"shortname": "[a] DSA"}}
+        post = {"subject": "[penting] arr[i]", "course": "[a] DSA", "author": "[dosen]", "time": 1, "url": "",
+                "message": "<p>Print arr[i], then [/]</p>"}
+        with scele.console.capture() as out:
+            scele.console.print(scele.events_table([event]))
+            with mock.patch.object(scele, "get_news", lambda *a, **k: [post]):
+                scele.cmd_news(None, Namespace(course=None, days=7, full=True))
+        for text in ("[wajib] Kuis [/] 1", "[a] DSA", "[penting] arr[i]", "[dosen]", "Print arr[i], then [/]"):
+            self.assertIn(text, out.get())
+
+
+class DeadlinesTest(unittest.TestCase):
+    def test_all_of_them_come_when_there_are_more_than_moodle_gives_at_once(self):
+        everything = [{"id": i, "timesort": i} for i in range(1, 121)]
+
+        class Moodle:
+            def call(self, fn, limitnum, aftereventid=0, **params):
+                return {"events": [e for e in everything if e["id"] > aftereventid][:min(limitnum, 50)]}
+
+        self.assertEqual(scele.get_events(Moodle(), days=60), everything)
+
+
 class ConfigFileTest(unittest.TestCase):
     def test_a_new_config_file_is_never_readable_by_others(self):
         # The file holds your login token, so it must not exist with a looser mode even for a moment.

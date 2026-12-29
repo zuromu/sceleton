@@ -25,6 +25,7 @@ from pathlib import Path
 import requests
 from rich import box
 from rich.console import Console
+from rich.markup import escape  # around everything SCeLE sends, or "[wajib] Quiz" loses a word
 from rich.table import Table
 from rich.tree import Tree
 
@@ -305,11 +306,18 @@ def find_course(cli, query):
 def get_events(cli, days, back_days=7):
     """Things that still need action from you, from a week ago up to `days` ahead."""
     now = int(time.time())
-    data = cli.call("core_calendar_get_action_events_by_timesort",
-                    timesortfrom=now - back_days * 86400,
-                    timesortto=now + days * 86400,
-                    limitnum=50)
-    return sorted((data or {}).get("events", []), key=lambda e: e["timesort"])
+    events, after = [], {}
+    for _ in range(10):
+        data = cli.call("core_calendar_get_action_events_by_timesort",
+                        timesortfrom=now - back_days * 86400,
+                        timesortto=now + days * 86400,
+                        limitnum=50, **after)  # Moodle gives 50 at a time, never more
+        page = (data or {}).get("events", [])
+        events += page
+        if len(page) < 50:
+            break
+        after = {"aftereventid": page[-1]["id"]}
+    return sorted(events, key=lambda e: e["timesort"])
 
 
 def get_news(cli, days, courses=None, limit=None):
@@ -415,7 +423,7 @@ def events_table(events, start=1):
         ts = e["timesort"]
         kind = TYPE_LABELS.get(e.get("modulename"), e.get("modulename") or "")
         t.add_row(str(i), fmt_time(ts), f"[{urgency(ts)}]{rel(ts)}[/]",
-                  event_course(e), f"{event_name(e)} [dim]{kind}[/]")
+                  escape(event_course(e)), f"{escape(event_name(e))} [dim]{kind}[/]")
     return t
 
 
@@ -508,7 +516,7 @@ def cmd_today(cli, args):
     if news:
         console.print("[bold]New announcements[/]")
         for item in news:
-            console.print(f"  [{n}] {item['subject']} [dim]· {item['course']} · {rel(item['time'])}[/]")
+            console.print(f"  [{n}] {escape(item['subject'])} [dim]· {escape(item['course'])} · {rel(item['time'])}[/]")
             urls.append(item["url"])
             n += 1
         console.print()
@@ -540,7 +548,7 @@ def cmd_courses(cli, args):
     t.add_column("Short name", style="cyan")
     t.add_column("Full name")
     for i, c in enumerate(courses, 1):
-        t.add_row(str(i), c["shortname"], c["fullname"])
+        t.add_row(str(i), escape(c["shortname"]), escape(c["fullname"]))
     console.print(t)
     console.print("[dim]You can refer to a course by its number, short name, or part of its name (e.g. `ddp2`).[/]")
 
@@ -549,15 +557,15 @@ def cmd_files(cli, args):
     course = find_course(cli, args.course)
     with console.status("Loading course page..."):
         sections = cli.call("core_course_get_contents", courseid=course["id"])
-    tree = Tree(f"[bold cyan]{course['fullname']}[/]")
+    tree = Tree(f"[bold cyan]{escape(course['fullname'])}[/]")
     for sec in sections:
         mods = [m for m in sec.get("modules", []) if m.get("modname") != "label"]
         if not mods:
             continue
-        branch = tree.add(f"[bold]{strip_html(sec.get('name') or 'General')}[/]")
+        branch = tree.add(f"[bold]{escape(strip_html(sec.get('name') or 'General'))}[/]")
         for m in mods:
             icon = MODULE_ICONS.get(m.get("modname"), "•")
-            branch.add(f"{icon} {unescape(m.get('name', ''))} [dim]{m.get('modname')}[/]")
+            branch.add(f"{icon} {escape(unescape(m.get('name', '')))} [dim]{m.get('modname')}[/]")
     console.print(tree)
 
 
@@ -653,7 +661,7 @@ def cmd_sync(cli, args):
                 new.append(label)
                 continue
             try:
-                with console.status(f"Downloading {rel_path.name}..."):
+                with console.status(f"Downloading {escape(rel_path.name)}..."):
                     download(cli, f, target)
                 new.append(label)
                 if action == "download":
@@ -665,14 +673,14 @@ def cmd_sync(cli, args):
             except (SceleError, requests.RequestException) as e:
                 failed += 1
                 why = http_error_text(e) if isinstance(e, requests.HTTPError) else e
-                console.print(f"[red]✗[/] {label}: {why}")
+                console.print(f"[red]✗[/] {escape(label)}: {escape(str(why))}")
 
     if not args.dry_run and new:
         root.mkdir(parents=True, exist_ok=True)
         record_file.write_text(json.dumps(record, indent=1))
     verb = "Would download" if args.dry_run else "Downloaded"
     for label in new:
-        console.print(f"[green]+[/] {label}")
+        console.print(f"[green]+[/] {escape(label)}")
     console.print(f"\n{verb} {len(new)} new file(s), {same} already up to date"
                   + (f", {failed} failed" if failed else "") + f". Files are in {root}")
 
@@ -685,10 +693,10 @@ def cmd_news(cli, args):
         console.print(f"No announcements in the last {args.days} days.")
         return
     for i, item in enumerate(news, 1):
-        console.print(f"[dim]{i:>2}[/] [bold]{item['subject']}[/]")
-        console.print(f"   [cyan]{item['course']}[/] [dim]· {item['author']} · {fmt_time(item['time'])} ({rel(item['time'])})[/]")
+        console.print(f"[dim]{i:>2}[/] [bold]{escape(item['subject'])}[/]")
+        console.print(f"   [cyan]{escape(item['course'])}[/] [dim]· {escape(item['author'])} · {fmt_time(item['time'])} ({rel(item['time'])})[/]")
         if args.full:
-            body = strip_html(item["message"])
+            body = escape(strip_html(item["message"]))
             console.print("   " + body.replace("\n", "\n   "))
         console.print()
     remember_items([n["url"] for n in news])
@@ -707,7 +715,7 @@ def cmd_grades(cli, args):
         t.add_column("Grade", justify="right")
         for g in data.get("grades", []):
             if g["courseid"] in names:
-                t.add_row(names[g["courseid"]], g.get("grade") or "-")
+                t.add_row(escape(names[g["courseid"]]), g.get("grade") or "-")
         console.print(t)
         console.print("[dim]Run `scele grades <course>` for the full breakdown.[/]")
         return
@@ -716,15 +724,15 @@ def cmd_grades(cli, args):
     with console.status("Fetching grades..."):
         data = cli.call("gradereport_user_get_grade_items", courseid=course["id"], userid=cli.userid())
     items = data["usergrades"][0]["gradeitems"] if data.get("usergrades") else []
-    t = Table(title=course["fullname"], box=box.SIMPLE_HEAD, show_edge=False)
+    t = Table(title=escape(course["fullname"]), box=box.SIMPLE_HEAD, show_edge=False)
     t.add_column("Item")
     t.add_column("Grade", justify="right")
     t.add_column("Range", justify="right", style="dim")
     t.add_column("%", justify="right")
     for it in items:
-        name = it.get("itemname") or ("Course total" if it.get("itemtype") == "course" else "Category total")
+        name = unescape(it.get("itemname") or "") or ("Course total" if it.get("itemtype") == "course" else "Category total")
         style = "bold" if it.get("itemtype") in ("course", "category") else ""
-        t.add_row(f"[{style}]{unescape(name)}[/]" if style else unescape(name),
+        t.add_row(f"[{style}]{escape(name)}[/]" if style else escape(name),
                   it.get("gradeformatted") or "-", it.get("rangeformatted") or "",
                   it.get("percentageformatted") or "")
     console.print(t)
@@ -788,7 +796,7 @@ def notify(title, subtitle, message):
                   f"{as_applescript(title)} subtitle {as_applescript(subtitle)} sound name \"default\"")
         subprocess.run(["osascript", "-e", script], capture_output=True)
     else:
-        console.print(f"{title} · {subtitle} · {message}")
+        console.print(escape(f"{title} · {subtitle} · {message}"))
 
 
 def cmd_notify(cli, args):
@@ -933,7 +941,7 @@ def main(argv=None):
                       "`scele`, `todo`, `courses` and `open` still work.")
         sys.exit(1)
     except SceleError as e:
-        console.print(f"[red]{e}[/]")
+        console.print(f"[red]{escape(str(e))}[/]")
         sys.exit(1)
     except requests.ConnectionError:
         console.print("[red]Can't reach SCeLE. Check your internet, or SCeLE might be down.[/]")
