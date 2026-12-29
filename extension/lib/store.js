@@ -50,20 +50,22 @@ export function set(key, value) {
   return chrome.storage.local.set({ [key]: value });
 }
 
-export async function update(key, fn, fallback = {}) {
-  const value = await fn(await get(key, fallback));
-  await set(key, value);
-  return value;
+// Reads, changes and writes one value. The lock is shared by the dashboard, the popup
+// and the background worker, so two quick changes can't overwrite each other.
+export function update(key, fn, fallback = {}) {
+  return navigator.locks.request(`sceleton-${key}`, async () => {
+    const value = await fn(await get(key, fallback));
+    await set(key, value);
+    return value;
+  });
 }
 
 export async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...(await get('settings', {})) };
 }
 
-export async function saveSettings(patch) {
-  const s = { ...(await getSettings()), ...patch };
-  await set('settings', s);
-  return s;
+export function saveSettings(patch) {
+  return update('settings', (s) => ({ ...DEFAULT_SETTINGS, ...s, ...patch }));
 }
 
 // Is Sceleton dark right now? ('auto' follows the computer.)

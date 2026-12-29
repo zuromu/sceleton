@@ -386,6 +386,15 @@ const saveCourse = async (cid) => {
   return { all, links, report, index: all[`${root}index.html`] };
 };
 const clash = await saveCourse(107);
+await app.click('.course-head [data-act="save-all"]');
+await app.waitForSelector('.saver [data-save-hide]');
+await app.keyboard.press('Escape');
+await wait(300);
+const popsUp = await app.locator('.saver').count();
+await app.waitForSelector('#toast.show button:has-text("Details"), .saver [data-save-close]', { timeout: 60000 });
+if (!await app.locator('.saver').count()) await app.click('#toast button:has-text("Details")');
+await app.click('[data-save-close]');
+ok(!popsUp, 'Escape hides the saving window until it is done');
 const targets = clash.links.map((l) => l.path);
 ok(new Set(targets).size === targets.length && targets.every((p) => p in clash.all), `things with the same name are all kept (${targets.length} links, ${targets.length - new Set(targets).size} shared, ${targets.filter((p) => !(p in clash.all)).length} missing)`);
 const topicsOf = clash.links.filter((l) => /Questions\//.test(l.path)).map((l) => `${l.label}=${/Post number (\d+)/.exec(clash.all[l.path])?.[1]}`);
@@ -444,6 +453,32 @@ await app.goto(`${APP}#/settings`);
 await app.waitForSelector('.settings [data-act="check-update"]');
 ok(true, 'settings has a "Check now" button for updates');
 
+// The page redraws whenever saved data changes. That must not disturb what you are doing.
+const redraw = () => app.evaluate(async () => {
+  await chrome.storage.local.set({ redrawTest: Math.random() });
+  await new Promise((r) => setTimeout(r, 100));
+});
+await app.fill('[data-setting="downloadFolder"]', 'My sem');
+await redraw();
+await app.keyboard.type('ester');
+ok(await app.inputValue('[data-setting="downloadFolder"]') === 'My semester' && (await storage('settings')).settings.downloadFolder === 'SCeLE', 'a redraw keeps what you are typing, and saves it only when you are done');
+await app.fill('[data-setting="downloadFolder"]', 'SCeLE');
+await app.focus('[data-setting="countdown"]');
+await wait(200);
+await app.keyboard.press('Space');
+await wait(200);
+ok(await app.evaluate(() => document.activeElement.dataset.setting) === 'countdown', 'keyboard focus stays on the switch you just used');
+await app.keyboard.press('Space');
+await wait(200);
+const both = await app.evaluate(async () => {
+  const s = await import('/lib/store.js');
+  await Promise.all([s.saveSettings({ badge: '3d' }), s.saveSettings({ notifyInbox: false })]);
+  const after = await s.getSettings();
+  await s.saveSettings({ badge: '24h', notifyInbox: true });
+  return after.badge === '3d' && after.notifyInbox === false;
+});
+ok(both, 'two quick changes to the settings are both kept');
+
 // ------------------------------------------------------------ 6. popup
 const popup = await ctx.newPage();
 await popup.setViewportSize({ width: 380, height: 640 });
@@ -469,6 +504,7 @@ await wait(400);
 ok(await scelePage.evaluate(() => document.documentElement.classList.contains('sceleton-dark')), 'dark mode turns on for SCeLE without reloading');
 if (SHOTS && !LIMITED) await scelePage.screenshot({ path: join(shots, 'scele-dark.png') });
 await app.click('.toggle:has(input[data-setting="darkScele"])');
+await until(async () => !(await storage('settings')).settings.darkScele, 3000);
 
 // ------------------------------------------------------------ 7b. another student on the same browser profile
 const mine = await storage(['done', 'grades', 'settings']);
