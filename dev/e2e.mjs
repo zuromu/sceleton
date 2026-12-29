@@ -576,6 +576,66 @@ await app.keyboard.press('Control+K');
 await wait(300);
 ok(await app.locator('.palette').count() === 0, 'search does not show saved data while logged out');
 
+// ------------------------------------------------------------ a bad day on SCeLE
+const dev = (path) => fetch(`${MOCK}/__dev/${path}`, { method: 'POST' }).then((r) => r.json());
+const coursePages = LIMITED ? '/course/view.php' : 'core_course_get_contents';
+const sync = () => sendFromPage(app, { type: 'refresh', force: true });
+const logIn = async () => {
+  await scelePage.goto(`${MOCK}/login/index.php`);
+  await scelePage.fill('#username', 'ahmad.hoesin');
+  await scelePage.fill('#password', 'pw');
+  await Promise.all([scelePage.waitForURL('**/my/'), scelePage.click('#loginbtn')]);
+  await until(async () => (await storage('auth')).auth?.status === 'ok');
+};
+const remindersOf = async (eventId = '') => (await sw.evaluate(() => chrome.alarms.getAll())).filter((a) => a.name.startsWith(`remind|${eventId}`));
+const allSaved = async () => {
+  const { events, courses, contents } = await storage(['events', 'courses', 'contents']);
+  const modules = Object.values(contents).flatMap((c) => c.sections).flatMap((x) => x.modules).length;
+  return JSON.stringify([events.list, courses.list, modules, (await remindersOf()).length]);
+};
+await logIn();
+await sync();
+const whole = await allSaved();
+for (const path of [coursePages, '/my/', 'get_action_events', 'enrolled_courses']) {
+  for (const how of ['503', 'cut']) {
+    await dev(`bad?path=${path}&how=${how}`);
+    await sync();
+    ok(await allSaved() === whole, `nothing saved is lost when ${path} answers with ${how === 'cut' ? 'half a page' : how}`);
+  }
+}
+ok(/Couldn't reach SCeLE/.test(await app.goto(`${APP}#/home`).then(() => app.reload()).then(() => app.waitForSelector('.banner:not(.tip)')).then((b) => b.innerText())), 'and the dashboard says how old it is');
+await dev('bad?how=');
+await sync();
+ok(!(await storage('fresh')).fresh?.[101], 'nothing old is called new once SCeLE is well again');
+
+await dev('add-material?course=101&name=Made on a bad day');
+await dev(`bad?path=${coursePages}&how=logout&after=3`);
+await sync();
+await dev('bad?how=');
+await logIn();
+await sync();
+const late = (await storage('fresh')).fresh?.[101] || [];
+ok(late.length === 1 && late[0].name === 'Made on a bad day', `a session that ends halfway loses nothing new and invents nothing (${late.map((m) => m.name)})`);
+
+const moved = await dev('move-event?name=Quiz 4&hours=200');
+await sync();
+const dueAt = async () => (await remindersOf(`${moved.id}|`)).map((a) => Math.round((moved.time * 1000 - a.scheduledTime) / 36e5)).sort((x, y) => x - y).join();
+ok(await dueAt() === '1,3,24', `reminders move with a deadline (${await dueAt()} hours before)`);
+await dev('move-event?name=Quiz 4&hours=2');
+await sync();
+ok((await remindersOf(`${moved.id}|`)).length === 1 && Object.keys(await sw.evaluate(() => chrome.notifications.getAll())).includes(`event|${moved.id}|3`), 'a deadline moved to 2 hours from now is told at once');
+
+await dev('remove-course?id=102');
+await sync();
+const left = await storage(['events', 'courses']);
+ok(![...left.events.list.map((e) => e.courseId), ...left.courses.list.map((c) => c.id)].includes(102), 'a course that is gone takes its deadlines along');
+
+await dev('add-courses?n=40');
+await sync();
+const many = await storage(['events', 'courses', 'contents', 'settings']);
+const unread = many.courses.list.map((c) => c.id).filter((c) => !many.contents[c]);
+ok(many.events.list.length > 50 && many.courses.list.length === 47 && String(unread) === String(many.settings.hiddenCourses), `47 courses and ${many.events.list.length} deadlines are read, all but the courses not taken (${unread})`);
+
 // any errors in the extension pages?
 const errors = [];
 for (const p of ctx.pages()) p.on('pageerror', (e) => errors.push(e.message));

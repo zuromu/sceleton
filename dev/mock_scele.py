@@ -13,6 +13,13 @@ password "pw". Extra endpoints for tests:
     POST /__dev/set-user?id=5151&name=Name  pretend another student is logging in
     POST /__dev/close-review?attempt=7101 pretend the lecturer closed the review of a quiz attempt
     POST /__dev/logout                    end every session
+    POST /__dev/bad?path=/my/&how=503     a bad day: addresses holding `path` answer with 503, "cut" (the
+                                          connection drops halfway), "half" (half a page) or "logout"
+                                          (every session ends there); after=2 spares the first two, how=
+                                          (empty) makes it well again
+    POST /__dev/move-event?name=Quiz 4&hours=50   the lecturer moves a deadline to 50 hours from now
+    POST /__dev/remove-course?id=108      the course is gone, with its deadlines
+    POST /__dev/add-courses?n=32          that many more courses, each with a deadline
     POST /__dev/set-release?tag=v9.9.0    pretend a new Sceleton version is out
     GET  /__dev/forbidden                 quiz attempt pages anyone opened (must stay empty)
     GET  /__dev/folders                   folder pages anyone opened
@@ -176,6 +183,7 @@ add_module(107, 1, {"id": nid(), "name": "Past exams", "modname": "folder", "inl
 add_module(107, 1, {"id": nid(), "name": "Slides", "modname": "resource", "contents": [file("Week 1 \u2013 Intro.pdf", 9_000)]})
 add_module(107, 1, {"id": nid(), "name": "Questions", "modname": "forum", "topics": [(81, "Tugas 1"), (82, "Tugas 1"), (404, "Gone"), (83, "Tugas 2")]})
 ATTEMPTS = {a["id"]: m for m in (QUIZ2, MIDTERM, *CLASH) for a in m["attempts"]}
+BAD = {"path": "", "how": "", "after": 0}  # what /__dev/bad set
 FORBIDDEN = []  # quiz pages that start or change an attempt
 FOLDERS = []  # folder pages anyone opened
 RELEASE = {"tag": "v0.0.1"}  # the "latest release" Sceleton sees; /__dev/set-release changes it
@@ -215,7 +223,10 @@ def ws_contents(cid):
 def ws(fn, a):
     if fn == "core_calendar_get_action_events_by_timesort":
         lo, hi = int(a.get("timesortfrom", 0)), int(a.get("timesortto", 2**31))
-        return {"events": [e for e in EVENTS if lo <= e["timesort"] <= hi], "firstid": 0, "lastid": 0}
+        found = sorted((e for e in EVENTS if lo <= e["timesort"] <= hi), key=lambda e: (e["timesort"], e["id"]))
+        if a.get("aftereventid"):
+            found = found[[e["id"] for e in found].index(a["aftereventid"]) + 1:]
+        return {"events": found[:int(a.get("limitnum", 20))], "firstid": 0, "lastid": 0}
     if fn == "core_course_get_enrolled_courses_by_timeline_classification":
         return {"courses": [{**c, "viewurl": f"{BASE}/course/view.php?id={c['id']}", "courseimage": "", "progress": None,
                              "coursecategory": "Kelas Internasional"} for c in COURSES], "nextoffset": len(COURSES)}
@@ -394,11 +405,23 @@ class Handler(BaseHTTPRequestHandler):
                 return v, SESSIONS[v]
         return None, None
 
+    def bad_day(self):
+        """How this address misbehaves now, "" when it doesn't."""
+        if not BAD["how"] or BAD["path"] not in self.path or "/__dev/" in self.path:
+            return ""
+        BAD["after"] -= 1
+        return "" if BAD["after"] >= 0 else BAD["how"]
+
     def send(self, body, ctype="text/html; charset=utf-8", status=200, headers=None):
         data = body if isinstance(body, bytes) else (json.dumps(body) if not isinstance(body, str) else body).encode()
+        size = len(data)
+        if self.bad in ("cut", "half"):
+            data = data[:size // 2]
+        if self.bad == "half":
+            size = len(data)
         self.send_response(status)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(size))
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -414,6 +437,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
+        self.bad = self.bad_day()
+        if self.bad == "503":
+            return self.send("<h1>503 Service Unavailable</h1>", status=503)
+        if self.bad == "logout":
+            SESSIONS.clear()
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         cookie, sesskey = self.session()
         if u.path in ("/", "/index.php"):
@@ -483,10 +511,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
+        self.bad = self.bad_day()
         if u.path.startswith("/mod/quiz/"):
             FORBIDDEN.append(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        if self.bad == "503":
+            return self.send("<h1>503 Service Unavailable</h1>", status=503)
+        if self.bad == "logout":
+            SESSIONS.clear()
         if u.path == "/login/index.php":
             form = {k: v[0] for k, v in parse_qs(raw).items()}
             if form.get("password") != "pw" or not form.get("logintoken"):
@@ -532,6 +565,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"ok": True}, "application/json")
         if u.path == "/__dev/set-release":
             RELEASE["tag"] = q.get("tag", "v9.9.0")
+            return self.send({"ok": True}, "application/json")
+        if u.path == "/__dev/bad":
+            BAD.update(path=q.get("path", ""), how=q.get("how", ""), after=int(q.get("after", 0)))
+            return self.send({"ok": True}, "application/json")
+        if u.path == "/__dev/move-event":
+            e = next(e for e in EVENTS if e["activityname"] == q["name"])
+            e["timesort"] = soon(float(q["hours"]))
+            return self.send({"id": e["id"], "time": e["timesort"]}, "application/json")
+        if u.path == "/__dev/remove-course":
+            cid = int(q["id"])
+            COURSES[:] = [c for c in COURSES if c["id"] != cid]
+            EVENTS[:] = [e for e in EVENTS if e["course"]["id"] != cid]
+            CONTENTS.pop(cid, None)
+            return self.send({"ok": True}, "application/json")
+        if u.path == "/__dev/add-courses":
+            for cid in range(200, 200 + int(q.get("n", 32))):
+                COURSES.append({"id": cid, "shortname": f"Course {cid}", "fullname": f"Course number {cid}"})
+                CONTENTS[cid] = [{"id": cid * 10, "name": "Week 1", "section": 1, "modules": []}]
+                add_module(cid, 0, {"id": nid(), "name": "Slides", "modname": "resource", "contents": [file("slides.pdf", 9_000)]})
+                EVENTS.append(ev(cid, f"Homework of {cid}", "assign", soon(100 + cid / 10)))
             return self.send({"ok": True}, "application/json")
         if u.path == "/__dev/logout":
             SESSIONS.clear()
