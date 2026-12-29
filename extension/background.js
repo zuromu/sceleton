@@ -75,6 +75,8 @@ function refresh({ force = false } = {}) {
     const settings = await store.getSettings();
     const res = await syncCore();
     if (res.ok) {
+      // First, because reading every course page can take minutes on a slow day.
+      await scheduleReminders(res.events, settings);
       if (settings.notifyInbox) {
         for (const n of res.newInbox.slice(0, 3)) {
           notify(`inbox|${n.id}`, {
@@ -91,7 +93,6 @@ function refresh({ force = false } = {}) {
       } catch (e) {
         console.warn('Sceleton: course pages', e);
       }
-      await scheduleReminders(res.events, settings);
       await syncVault(settings);
     } else {
       // Logged out or offline: the deadlines we know are still coming.

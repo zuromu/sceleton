@@ -29,8 +29,13 @@ let htmlParser = typeof DOMParser !== 'undefined'
   : null;
 export function setHtmlParser(fn) { htmlParser = fn; }
 
+// Chrome stops the background worker when an answer takes more than 30 seconds, and
+// then everything after it is lost, the reminders too. So the worker gives up first.
+// A page may wait as long as SCeLE needs.
+const patience = () => (typeof DOMParser === 'undefined' ? AbortSignal.timeout(25_000) : undefined);
+
 async function get(path) {
-  const r = await fetch(SCELE_URL + path, { credentials: 'include' });
+  const r = await fetch(SCELE_URL + path, { credentials: 'include', signal: patience() });
   if (!r.ok) throw new Error(`SCeLE returned ${r.status} for ${path}`);
   if (/\/login\/index\.php/.test(r.url)) throw new NotLoggedIn();
   return r.text();
@@ -67,6 +72,7 @@ export async function call(methodname, args = {}, retry = true) {
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify([{ index: 0, methodname, args }]),
+    signal: patience(),
   });
   if (!r.ok) throw new Error(`SCeLE returned ${r.status}`);
   const out = await r.json();
