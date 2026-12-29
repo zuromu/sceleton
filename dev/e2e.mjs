@@ -439,6 +439,11 @@ await until(async () => (await storage('fresh')).fresh?.[102]?.length === 1, 300
 ok((await storage('fresh')).fresh?.[102]?.length === 1, 'Mark all seen can be undone');
 
 // ------------------------------------------------------------ 5d. new version
+await app.evaluate(() => chrome.storage.local.set({ updatedTo: chrome.runtime.getManifest().version }));
+await app.waitForSelector('.banner.update:has-text("up to date")', { timeout: 3000 });
+await app.click('[data-act="updated-ok"]');
+await until(async () => (await app.locator('.banner.update').count()) === 0, 3000);
+ok(await app.locator('.banner.update').count() === 0, 'after an update the page says what is new, until you close it');
 await fetch(`${MOCK}/__dev/set-release?tag=v9.9.0`, { method: 'POST' });
 await sendFromPage(app, { type: 'check-update' });
 ok((await storage('update')).update?.latest === '9.9.0', 'checks GitHub for a newer release');
