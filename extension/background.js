@@ -53,13 +53,17 @@ setHtmlParser(async (kind, html) => {
   return null;
 });
 
-// Everything that writes course pages goes through here, one job at a time.
-let queue = Promise.resolve();
-function serial(job) {
-  const run = queue.then(job, job);
-  queue = run.catch(() => {});
-  return run;
+// Runs jobs one at a time, in order.
+function line() {
+  let queue = Promise.resolve();
+  return (job) => {
+    const run = queue.then(job, job);
+    queue = run.catch(() => {});
+    return run;
+  };
 }
+const serial = line(); // everything that writes course pages
+const reminding = line(); // everything that plans or sends a reminder
 
 // ------------------------------------------------------------ refreshing
 
@@ -89,6 +93,9 @@ function refresh({ force = false } = {}) {
       }
       await scheduleReminders(res.events, settings);
       await syncVault(settings);
+    } else {
+      // Logged out or offline: the deadlines we know are still coming.
+      await scheduleReminders((await store.get('events', {})).list || [], settings);
     }
     await updateBadge();
     return res;
@@ -135,17 +142,29 @@ chrome.runtime.onStartup.addListener(() => {
 
 // ------------------------------------------------------------ reminders
 
-async function scheduleReminders(events, settings) {
-  const done = await store.get('done', {});
+// Chrome drops alarms when the extension updates, and may do so when the browser
+// restarts. So what is planned is written down too, and a reminder whose time went by
+// without an alarm is sent the next time we get here.
+const scheduleReminders = (events, settings) => reminding(async () => {
+  const [done, planned] = await Promise.all([store.get('done', {}), store.get('planned', {})]);
+  const next = {};
   const alarms = await chrome.alarms.getAll();
   await Promise.all(alarms.filter((a) => a.name.startsWith('remind|')).map((a) => chrome.alarms.clear(a.name)));
   for (const e of store.visibleEvents(events, done, settings)) {
+    const missed = [];
     for (const h of settings.reminders) {
+      const name = `remind|${e.id}|${h}`;
       const when = (e.time - h * HOUR) * 1000;
-      if (when > Date.now() + 5000) chrome.alarms.create(`remind|${e.id}|${h}`, { when });
+      if (when > Date.now()) {
+        chrome.alarms.create(name, { when });
+        next[name] = true;
+      } else if (planned[name]) missed.push(h);
     }
+    // One is enough when the 24 hour and the 3 hour reminder were both missed.
+    if (missed.length && e.time > now()) await remind(String(e.id), Math.min(...missed));
   }
-}
+  await store.set('planned', next);
+});
 
 async function remind(eventId, hours) {
   const [{ list = [] } = {}, done, settings] = await Promise.all([
@@ -170,7 +189,11 @@ chrome.alarms.onAlarm.addListener((a) => {
   }
   else if (a.name.startsWith('remind|')) {
     const [, id, h] = a.name.split('|');
-    remind(id, Number(h));
+    reminding(async () => {
+      if (!(await store.get('planned', {}))[a.name]) return; // already sent
+      await remind(id, Number(h));
+      await store.update('planned', (p) => { delete p[a.name]; return p; });
+    });
   }
 });
 

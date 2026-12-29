@@ -443,6 +443,25 @@ await fetch(`${MOCK}/__dev/logout`, { method: 'POST' });
 await sendFromPage(app, { type: 'refresh' });
 ok((await storage('auth')).auth?.status === 'loggedout', 'notices when the SCeLE session ends');
 
+// Chrome drops alarms when the extension updates. No reminder may get lost with them.
+const soonId = await sw.evaluate(async () => {
+  const alarms = (await chrome.alarms.getAll()).filter((a) => a.name.startsWith('remind|'));
+  for (const a of alarms) await chrome.alarms.clear(a.name);
+  const { events } = await chrome.storage.local.get('events');
+  // both its reminders, 24 and 3 hours before, went by in the meantime
+  const e = events.list.find((x) => alarms.some((a) => a.name === `remind|${x.id}|24`));
+  e.time = Math.floor(Date.now() / 1000) + 2 * 3600;
+  await chrome.storage.local.set({ events });
+  return e.id;
+});
+const sentFor = async () => Object.keys(await sw.evaluate(() => chrome.notifications.getAll())).filter((n) => n.startsWith(`event|${soonId}|`));
+await sendFromPage(app, { type: 'refresh' });
+ok((await sw.evaluate(() => chrome.alarms.getAll())).filter((a) => a.name.startsWith('remind|')).length >= 10, 'lost reminders are planned again, also when logged out');
+ok((await sentFor()).join() === `event|${soonId}|3`, `a missed reminder is sent once (${await sentFor()})`);
+await sw.evaluate((n) => chrome.notifications.clear(n), `event|${soonId}|3`);
+await sendFromPage(app, { type: 'refresh' });
+ok((await sentFor()).length === 0, 'and not again at the next sync');
+
 // a download that gets SCeLE's login page instead of the file is not kept or remembered
 const allDownloads = () => sw.evaluate(() => chrome.downloads.search({}));
 const dlBefore = (await allDownloads()).length;
