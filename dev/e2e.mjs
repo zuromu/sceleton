@@ -349,7 +349,7 @@ ok(tba.some((f) => /Announcements\/.+\.html$/.test(f)), 'forum topics are saved'
 const topics = Object.keys(saved).filter((f) => f.startsWith(T) && /Announcements\/.+\.html$/.test(f)).map((f) => saved[f]);
 ok(topics.some((h) => /Old link/.test(h)) && !topics.some((h) => /javascript:/i.test(h)), 'the saved copy drops javascript: links');
 ok((await forbidden()).length === 0, `never opens a page that starts a quiz attempt (${JSON.stringify(await forbidden())})`);
-ok(((await storage('archived')).archived?.attempts || []).includes(7001), 'remembers which quiz attempts are saved');
+ok(/Attempt 1\.html$/.test((await storage('archived')).archived?.kept?.[104]?.['attempt:7001']), 'remembers which quiz attempts are saved, and where');
 await until(async () => Object.keys((await storage('downloaded')).downloaded || {}).length >= Object.keys(saved).length - 20, 10000);
 await app.click('[data-save-close]');
 await app.waitForSelector('text=Save everything again');
@@ -360,6 +360,38 @@ await app.waitForSelector('.saver:has-text("saved for offline use")', { timeout:
 const again = Object.keys(await savedNow());
 ok(!again.some((f) => /Attempt \d\.html$/.test(f)) && !again.some((f) => /\.pdf$/.test(f)), `saving again skips quiz reviews and files it already has (${again.length} pages refreshed)`);
 await app.click('[data-save-close]');
+
+// A course where names clash: nothing may be written over something else.
+const saveCourse = async (cid) => {
+  await app.goto(`${APP}#/courses/${cid}`);
+  await app.waitForSelector(`.course-head [data-act="save-all"][data-id="${cid}"]:not([disabled])`, { timeout: 15000 });
+  await app.evaluate(() => { self.__saved = {}; });
+  await sw.evaluate(() => { self.__asked = []; });
+  await app.click('.course-head [data-act="save-all"]');
+  await app.waitForSelector('.saver:has-text("saved for offline use")', { timeout: 60000 });
+  const all = await savedNow();
+  const report = await app.locator('.saver').innerText();
+  await app.click('[data-save-close]');
+  const root = Object.keys(all).find((f) => /^SCeLE\/[^/]+\/index\.html$/.test(f)).slice(0, -'index.html'.length);
+  const links = [...all[`${root}index.html`].matchAll(/<a href="([^"]+)">([^<]*)/g)].filter((m) => !/^[a-z]+:/i.test(m[1])).map((m) => ({ path: root + decodeURIComponent(m[1]), label: m[2] }));
+  return { all, links, report, index: all[`${root}index.html`] };
+};
+const clash = await saveCourse(107);
+const targets = clash.links.map((l) => l.path);
+ok(new Set(targets).size === targets.length && targets.every((p) => p in clash.all), `things with the same name are all kept (${targets.length} links, ${targets.length - new Set(targets).size} shared, ${targets.filter((p) => !(p in clash.all)).length} missing)`);
+const topicsOf = clash.links.filter((l) => /Questions\//.test(l.path)).map((l) => `${l.label}=${/Post number (\d+)/.exec(clash.all[l.path])?.[1]}`);
+ok(topicsOf.join() === 'Tugas 1=81,Tugas 1=82,Tugas 2=83', `forum topics keep their own title and text (${topicsOf.join(', ')})`);
+ok(/Questions, Gone/.test(clash.report), 'a topic that cannot be opened is named, and the others are saved');
+ok(targets.some((p) => /Emoji .+\.html$/.test(p)), 'a title with invisible characters is saved too');
+const hash = Object.values(clash.all).flatMap((h) => [...h.matchAll(/href="([^"]*C[^"]*notes\.pdf)"/g)].map((m) => m[1]));
+ok(hash.length === 5 && hash.every((h) => /C%23%20notes\.pdf$/.test(h)), `a link to "C# notes.pdf" works in the saved page (${hash[0]})`);
+await fetch(`${MOCK}/__dev/close-review?attempt=7101`, { method: 'POST' });
+const closed = await saveCourse(107);
+const quizzes = closed.links.filter((l) => /\/Quiz( \(1\))?\/Attempt/.test(l.path)).map((l) => l.path.split('/').slice(-2).join('/'));
+ok(quizzes.sort().join() === 'Quiz (1)/Attempt 1.html,Quiz (1)/Attempt 2.html,Quiz/Attempt 1.html,Quiz/Attempt 2.html'
+  && !Object.keys(closed.all).some((p) => /Attempt \d/.test(p)), `an attempt stays when its review is closed later (${quizzes.join(', ')})`);
+const code = await app.evaluate(async () => (await import('/lib/util.js')).htmlToText('<p>What does this print? Write &amp;lt; for a tag.</p><pre><code>for i in range(3):<br>    if i &lt; 2:\n        print(i)</code></pre><p>Done</p>'));
+ok(code.includes('for i in range(3):\n    if i < 2:\n        print(i)') && code.includes('Write &lt; for'), 'program code keeps its indentation in the text for Claude');
 const ctxMd = await app.evaluate(async () => {
   const exp = await import('/lib/export.js');
   const db = await chrome.storage.local.get(null);

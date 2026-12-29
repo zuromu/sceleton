@@ -11,6 +11,7 @@ password "pw". Extra endpoints for tests:
     POST /__dev/add-notification          pretend someone posted an announcement
     POST /__dev/set-grade?course=101&value=55.00   change the first grade item of a course
     POST /__dev/set-user?id=5151&name=Name  pretend another student is logging in
+    POST /__dev/close-review?attempt=7101 pretend the lecturer closed the review of a quiz attempt
     POST /__dev/logout                    end every session
     POST /__dev/set-release?tag=v9.9.0    pretend a new Sceleton version is out
     GET  /__dev/forbidden                 quiz attempt pages anyone opened (must stay empty)
@@ -163,7 +164,15 @@ MIDTERM = add_module(104, 3, {"id": nid(), "name": "UTS: Midterm exam", "modname
     {"id": 7003, "grade": "79.50", "review": False}]})
 BOOK = add_module(101, 1, {"id": nid(), "name": "Django cheat sheet", "modname": "book"})
 PAGE = add_module(101, 1, {"id": nid(), "name": "Lab rules", "modname": "page"})
-ATTEMPTS = {a["id"]: (MIDTERM if a["id"] == 7003 else QUIZ2) for a in QUIZ2["attempts"] + MIDTERM["attempts"]}
+# A course where names clash, for "Save everything": everything twice, in one section.
+CLASH = [add_module(107, 1, {"id": nid(), "name": "Quiz", "modname": "quiz", "attempts": [
+    {"id": 7100 + 10 * i + n, "grade": "7.00", "review": True} for n in (1, 2)]}) for i in (0, 1)]
+for _ in (0, 1):
+    add_module(107, 1, {"id": nid(), "name": "Reading", "modname": "page"})
+    add_module(107, 1, {"id": nid(), "name": "Notes", "modname": "resource", "contents": [file("notes.pdf", 9_000)]})
+add_module(107, 1, {"id": nid(), "name": "Emoji \U0001F468\u200d\U0001F4BB\u200b", "modname": "page"})
+add_module(107, 1, {"id": nid(), "name": "Questions", "modname": "forum", "topics": [(81, "Tugas 1"), (82, "Tugas 1"), (404, "Gone"), (83, "Tugas 2")]})
+ATTEMPTS = {a["id"]: m for m in (QUIZ2, MIDTERM, *CLASH) for a in m["attempts"]}
 FORBIDDEN = []  # quiz pages that start or change an attempt
 RELEASE = {"tag": "v0.0.1"}  # the "latest release" Sceleton sees; /__dev/set-release changes it
 
@@ -332,14 +341,17 @@ def page_review(aid):
 
 
 def page_forum(m):
-    links = "".join(f'<tr class="discussion"><td><a href="{BASE}/mod/forum/discuss.php?d={d}">{t}</a></td></tr>' for d, t in [(77, "Deadline Tugas Individu 7 diperpanjang"), (78, "Lab 4 clarification")])
+    # Like Moodle: the title, the date of the last reply and the unread count all link to the topic.
+    links = "".join(f'<tr class="discussion"><td><a href="{BASE}/mod/forum/discuss.php?d={d}">{t}</a></td><td><a href="{BASE}/mod/forum/discuss.php?d={d}&amp;parent={d}9"><time>3 Nov 2026</time></a></td><td><a href="{BASE}/mod/forum/discuss.php?d={d}#unread">2</a></td></tr>'
+                    for d, t in m.get("topics", [(77, "Deadline Tugas Individu 7 diperpanjang"), (78, "Lab 4 clarification")]))
     return f"<h1>{html.escape(m['name'])}</h1><table class='discussion-list'>{links}</table>"
 
 
 def page_discuss(d):
     return f"""<h1>Discussion {d}</h1><div class="forum-post-container"><div class="author-info"><a href="#">Pak Dosen</a></div>
       <time datetime="2026-11-20T10:00:00+07:00">20 Nov</time><div class="post-content-container"><p>Post number {d}. Please read the attached file. <a href="javascript:alert('scele link')">Old link</a></p>
-      <a href="{BASE}/pluginfile.php/9/mod_forum/attachment/{d}/notes-{d}.pdf">notes-{d}.pdf</a></div></div>"""
+      <a href="{BASE}/pluginfile.php/9/mod_forum/attachment/{d}/notes-{d}.pdf">notes-{d}.pdf</a>
+      <a href="{BASE}/pluginfile.php/9/mod_forum/attachment/{d}/C%23%20notes.pdf">C# notes.pdf</a></div></div>"""
 
 
 def page_my(sesskey):
@@ -423,6 +435,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/mod/book/tool/print/index.php":
             cid, s, m = find_module(int(q.get("id", 0)))
             return self.send(layout("Print book", f"<h1>{html.escape(m['name'])}</h1><div class='book_chapter'><h2>1. Setup</h2><p>pip install django</p></div><div class='book_chapter'><h2>2. Views</h2><p>def index(request): ...</p></div>", sesskey))
+        if u.path == "/mod/forum/discuss.php" and q.get("d") == "404":
+            return self.send(layout("Error", "<h1>This topic has been removed</h1>", sesskey), status=404)
         if u.path == "/mod/forum/discuss.php":
             return self.send(layout("Discussion", page_discuss(int(q.get("d", 0))), sesskey))
         if u.path == "/mod/quiz/view.php" or u.path == "/mod/forum/view.php":
@@ -493,6 +507,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"ok": True}, "application/json")
         if u.path == "/__dev/set-user":
             USER.update(id=int(q.get("id", 5151)), name=q.get("name", "Other Student"))
+            return self.send({"ok": True}, "application/json")
+        if u.path == "/__dev/close-review":
+            a = next(x for x in ATTEMPTS[int(q["attempt"])]["attempts"] if x["id"] == int(q["attempt"]))
+            a["review"] = False
             return self.send({"ok": True}, "application/json")
         if u.path == "/__dev/set-release":
             RELEASE["tag"] = q.get("tag", "v9.9.0")

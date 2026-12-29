@@ -13,7 +13,7 @@ import * as scele from './scele.js';
 import * as data from './data.js';
 import { makeZip } from './zip.js';
 import { readQuiz } from './archive.js';
-import { now, rel, safeName, fmtSize, moduleLabel, DAY } from './util.js';
+import { now, rel, safeName, freeName, fmtSize, moduleLabel, DAY } from './util.js';
 
 const stampFmt = new Intl.DateTimeFormat('en-GB', {
   weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -28,13 +28,15 @@ export const wordCount = (text) => (text.trim() ? text.trim().split(/\s+/).lengt
 // (The dashboard's "Download all" button uses the same list.)
 export function courseFiles(course, sections, onlySection = null) {
   const out = [];
+  const used = new Set();
   sections.forEach((sec, si) => {
-    if (onlySection !== null && si !== onlySection) return;
     for (const m of sec.modules) {
       m.files.forEach((f, fi) => {
         const folder = [course.shortname, sec.name];
         if (m.modname === 'folder') folder.push(m.name, ...f.path.split('/').filter(Boolean));
-        out.push({ url: f.url, name: f.name, size: f.size || 0, folder, key: `${f.url}|${f.time}`, mod: m.id, idx: fi });
+        const name = f.name && freeName(used, folder.map(safeName).join('/'), safeName(f.name));
+        if (onlySection !== null && si !== onlySection) return;
+        out.push({ url: f.url, name, size: f.size || 0, folder, key: `${f.url}|${f.time}`, mod: m.id, idx: fi });
       });
     }
   });

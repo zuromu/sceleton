@@ -15,7 +15,7 @@
 
 import { SCELE_URL } from './config.js';
 import { NotLoggedIn } from './scele.js';
-import { esc, safeName, moduleLabel, now, htmlToText } from './util.js';
+import { esc, safeName, freeName, moduleLabel, now, htmlToText } from './util.js';
 
 // Never opened, even if a page links to it.
 const FORBIDDEN = /\/mod\/quiz\/(startattempt|attempt|processattempt|summary|autosave)\.php|\/mod\/lesson\/(continue|view\.php\?[^#]*pageid)|\/mod\/(assign|choice|feedback|workshop|data)\/[^?]*\?[^#]*(action=|sesskey=)|sesskey=|\/login\/logout\.php/i;
@@ -69,6 +69,9 @@ export function pluginfileName(url) {
 }
 
 const isPluginfile = (href) => /\/pluginfile\.php\//.test(href);
+
+// A path as a link: encodeURI would leave the # of "C# notes.pdf" alone.
+const linkTo = (path) => path.split('/').map(encodeURIComponent).join('/');
 
 // ------------------------------------------------------------ snapshots
 
@@ -151,7 +154,7 @@ export async function snapshot(doc, { title, course, source, dir, pick = null })
         used.set(clean, path);
         attachments.push({ url: clean, path });
       }
-      a.setAttribute('href', encodeURI(path));
+      a.setAttribute('href', linkTo(path));
     } else if (/^(https?|mailto):/i.test(abs)) {
       a.setAttribute('href', abs);
     } else {
@@ -176,7 +179,9 @@ export function quizAttempts(doc) {
     if (!id || seen.has(id)) continue;
     seen.add(id);
     u.searchParams.set('showall', '1'); // every question on one page
-    out.push({ id, url: u.href, label: `Attempt ${out.length + 1}` });
+    // SCeLE's own number: when attempt 1 is closed for review, attempt 2 stays attempt 2.
+    const no = a.closest('tr')?.cells[0]?.textContent.trim();
+    out.push({ id, url: u.href, label: `Attempt ${/^\d+$/.test(no) ? no : out.length + 1}` });
   }
   return out;
 }
@@ -190,7 +195,8 @@ export function quizText(doc) {
     L.push(`#### Question ${no}${t('.state') ? ` (${t('.state')}${t('.grade') ? `, ${t('.grade')}` : ''})` : ''}`, '', t('.qtext'));
     const opts = [...q.querySelectorAll('.answer > div')].map((o) => {
       const picked = o.querySelector('input[checked], input:checked');
-      return `- ${picked ? '[my answer] ' : ''}${htmlToText(o.innerHTML).replace(/\n+/g, ' ')}`;
+      const text = htmlToText(o.innerHTML);
+      return `- ${picked ? '[my answer] ' : ''}${text.includes('```') ? text : text.replace(/\n+/g, ' ')}`;
     });
     if (opts.length) L.push('', ...opts);
     else if (q.querySelector('.answer input[type="text"], .answer textarea')) {
@@ -234,9 +240,12 @@ function pagesFor(m) {
 //   saveUrl(path, url, key)      a file to download from SCeLE (key: skip it if already downloaded)
 //   files                        the course's normal files (from courseFiles), each with .path relative to the
 //                                course folder. The caller downloads the named ones; unnamed ones are looked up here.
-//   savedAttempts                Set of quiz attempt ids saved in an earlier run, skipped this time
-// Returns { saved, skipped: [{ name, why }], attempts: [ids], index }.
-export async function archiveCourse(course, sections, { saveText, saveUrl, files = [], savedAttempts = new Set(), onProgress = () => {} }) {
+//   kept                         { key: path } of quiz attempts and unnamed files saved in an earlier run. Attempts
+//                                are not read again, and stay listed when the lecturer closes the review.
+// Returns { saved, skipped: [{ name, why }], attempts: [ids], kept, entries }.
+export async function archiveCourse(course, sections, { saveText, saveUrl, files = [], kept = {}, onProgress = () => {} }) {
+  kept = { ...kept };
+  const used = new Set([...files.filter((f) => f.name).map((f) => f.path), ...Object.values(kept)].map((p) => p.toLowerCase()));
   const courseName = course.fullname || course.shortname;
   const entries = []; // for index.html: { section, name, modname, links: [{ label, path }], note }
   const skipped = [];
@@ -253,10 +262,12 @@ export async function archiveCourse(course, sections, { saveText, saveUrl, files
         const mine = files.filter((x) => x.mod === m.id);
         for (const f of mine) if (f.name) entry.links.push({ label: f.name, path: f.path });
         const unnamed = mine.find((f) => !f.name);
-        if (unnamed) jobs.push({ m, sec, entry, file: unnamed });
+        if (unnamed) jobs.push({ m, folder: safeName(sec.name), entry, file: unnamed });
         continue;
       }
-      jobs.push({ m, sec, entry });
+      const folder = safeName(sec.name);
+      const name = freeName(used, folder, `${safeName(m.name)}.html`).slice(0, -5);
+      jobs.push({ m, folder, name, entry });
     }
   });
 
@@ -277,9 +288,7 @@ export async function archiveCourse(course, sections, { saveText, saveUrl, files
     return snap;
   };
 
-  await pool(jobs, 3, async ({ m, sec, entry, file }) => {
-    const folder = safeName(sec.name);
-    const name = safeName(m.name) || `${m.modname} ${m.id}`;
+  await pool(jobs, 3, async ({ m, folder, name, entry, file }) => {
     try {
       if (m.modname === 'quiz') {
         const view = await getHtml(m.url || `${SCELE_URL}/mod/quiz/view.php?id=${m.id}`);
@@ -289,12 +298,14 @@ export async function archiveCourse(course, sections, { saveText, saveUrl, files
         const attempts = quizAttempts(view);
         let failed = 0;
         for (const a of attempts) {
-          const ap = `${folder}/${name}/${a.label}.html`;
-          if (!savedAttempts.has(a.id)) {
+          const key = `attempt:${a.id}`;
+          const ap = kept[key] || `${folder}/${name}/${freeName(used, `${folder}/${name}`, `${a.label}.html`)}`;
+          if (!kept[key]) {
             try {
               const doc = await getHtml(a.url);
               await saveSnap(doc, { title: `${m.name}, ${a.label}`, path: ap, source: a.url });
               newAttempts.push(a.id);
+              kept[key] = ap;
             } catch (e) {
               if (e instanceof NotLoggedIn) throw e;
               failed++;
@@ -304,8 +315,13 @@ export async function archiveCourse(course, sections, { saveText, saveUrl, files
           }
           entry.links.push({ label: `${a.label} (questions and answers)`, path: ap });
         }
+        // Saved before, and the review has been closed since: the copy is still there.
+        const closed = Object.entries(kept).filter(([key, p]) => key.startsWith('attempt:') && p.startsWith(`${folder}/${name}/`)
+          && !attempts.some((a) => key === `attempt:${a.id}`));
+        for (const [, p] of closed) entry.links.push({ label: `${p.split('/').pop().slice(0, -5)} (saved earlier)`, path: p });
         const finishedRows = view.querySelectorAll('.quizattemptsummary tr').length - 1;
-        if (!attempts.length) entry.note = finishedRows > 0 ? 'The lecturer has not opened the review, so only your grade is saved.' : 'No finished attempts yet.';
+        if (closed.length) entry.note = 'The lecturer has closed a review that you saved earlier.';
+        else if (!attempts.length) entry.note = finishedRows > 0 ? 'The lecturer has not opened the review, so only your grade is saved.' : 'No finished attempts yet.';
         else if (failed) entry.note = 'Some attempts could not be saved (maybe not finished yet).';
         else if (finishedRows > attempts.length) entry.note = 'Some attempts are not open for review yet.';
       } else if (m.modname === 'forum') {
@@ -313,21 +329,32 @@ export async function archiveCourse(course, sections, { saveText, saveUrl, files
         const p = `${folder}/${name}.html`;
         await saveSnap(view, { title: m.name, path: p, source: m.url });
         entry.links.push({ label: 'Topics', path: p });
-        const topics = [...new Map([...view.querySelectorAll('a[href*="/mod/forum/discuss.php?d="]')]
-          .map((a) => [new URL(a.getAttribute('href'), SCELE_URL).searchParams.get('d'), a.textContent.trim()])).entries()].slice(0, 60);
-        for (const [d, t] of topics) {
-          const tp = `${folder}/${name}/${safeName(t) || `Topic ${d}`}.html`;
-          const doc = await getHtml(`${SCELE_URL}/mod/forum/discuss.php?d=${d}`);
-          await saveSnap(doc, { title: t, path: tp, source: `${SCELE_URL}/mod/forum/discuss.php?d=${d}` });
-          entry.links.push({ label: t, path: tp });
+        // The first link of a topic is its title. The others are the date of the last reply and the unread count.
+        const topics = new Map();
+        for (const a of view.querySelectorAll('a[href*="/mod/forum/discuss.php?d="]')) {
+          const d = new URL(a.getAttribute('href'), SCELE_URL).searchParams.get('d');
+          const t = a.textContent.replace(/\s+/g, ' ').trim();
+          if (t && !topics.has(d)) topics.set(d, t);
         }
+        for (const [d, t] of [...topics].slice(0, 60)) {
+          const tp = `${folder}/${name}/${freeName(used, `${folder}/${name}`, `${safeName(t)}.html`)}`;
+          const source = `${SCELE_URL}/mod/forum/discuss.php?d=${d}`;
+          try {
+            await saveSnap(await getHtml(source), { title: t, path: tp, source });
+            entry.links.push({ label: t, path: tp });
+          } catch (e) {
+            if (e instanceof NotLoggedIn) throw e;
+            skipped.push({ name: `${m.name}, ${t}`, why: e.message });
+          }
+        }
+        if (topics.size > 60) entry.note = `Only the first 60 of ${topics.size} topics are saved.`;
       } else if (m.modname === 'resource') {
         // A file the API didn't describe: ask SCeLE for its name, then download it.
         const r = await fetch(file.url, { credentials: 'include' });
         r.body?.cancel();
         if (/\/login\/index\.php/.test(r.url)) throw new NotLoggedIn();
         if (isPluginfile(r.url)) {
-          const p = `${folder}/${safeName(pluginfileName(r.url))}`;
+          const p = kept[file.key] ||= `${folder}/${freeName(used, folder, safeName(pluginfileName(r.url)))}`;
           await saveUrl(p, r.url, file.key);
           saved++;
           entry.links.push({ label: pluginfileName(r.url), path: p });
@@ -357,7 +384,7 @@ export async function archiveCourse(course, sections, { saveText, saveUrl, files
   const index = courseIndex(course, entries);
   await saveText('index.html', index, 'text/html');
   saved++;
-  return { saved, skipped, attempts: newAttempts, entries };
+  return { saved, skipped, attempts: newAttempts, kept, entries };
 }
 
 // ------------------------------------------------------------ index.html
@@ -368,11 +395,10 @@ export function courseIndex(course, entries, at = now()) {
     if (!bySection.has(e.section)) bySection.set(e.section, []);
     bySection.get(e.section).push(e);
   }
-  const rel = (p) => p.split('/').map(encodeURIComponent).join('/');
   const sections = [...bySection].map(([name, list]) => `<section><h2>${esc(name)}</h2><ul>${list.map((e) => `
     <li data-q="${esc(`${e.name} ${moduleLabel(e.modname)} ${e.links.map((l) => l.label).join(' ')}`.toLowerCase())}">
       <span class="k">${esc(moduleLabel(e.modname) || 'Item')}</span><b>${esc(e.name)}</b>
-      ${e.links.map((l) => `<a href="${rel(l.path)}">${esc(l.label)}</a>`).join('')}
+      ${e.links.map((l) => `<a href="${linkTo(l.path)}">${esc(l.label)}</a>`).join('')}
       ${e.external ? `<a href="${esc(e.external)}">Open link</a>` : ''}
       ${!e.links.length && !e.external && e.url ? `<a href="${esc(e.url)}">On SCeLE</a>` : ''}
       ${e.note ? `<span class="note">${esc(e.note)}</span>` : ''}

@@ -832,8 +832,9 @@ function saveEverything(ids) {
 
 async function runSave(list) {
   const root = safeName(settings.downloadFolder || 'SCeLE');
-  const { archived = { attempts: [] } } = await store.getMany(['archived']);
-  const savedAttempts = new Set(archived.attempts || []);
+  const { archived = {} } = await store.getMany(['archived']);
+  const kept = archived.kept || {};
+  const at = archived.at || {};
   const totals = { courses: 0, files: 0, attempts: 0, skipped: [], indexId: null };
   const progress = (p) => { Object.assign(saving, p); if (!saving.hidden) showSaving(); };
 
@@ -859,7 +860,7 @@ async function runSave(list) {
     };
     const out = await archive.archiveCourse(c, sections, {
       files,
-      savedAttempts,
+      kept: kept[c.id],
       saveUrl,
       saveText: async (path, text, type) => {
         const id = await writeText(`${cdir}/${path}`, text, type);
@@ -867,11 +868,12 @@ async function runSave(list) {
       },
       onProgress: ({ done, total }) => progress({ label: `${c.shortname}: saving quizzes, assignments and pages`, sub: { done, total } }),
     });
-    out.attempts.forEach((a) => savedAttempts.add(a));
+    kept[c.id] = out.kept;
+    at[c.id] = now();
     totals.attempts += out.attempts.length;
     totals.skipped.push(...out.skipped.map((s) => ({ ...s, course: c.shortname })));
     totals.courses++;
-    await store.set('archived', { attempts: [...savedAttempts], at: { ...(archived.at || {}), [c.id]: now() } });
+    await store.set('archived', { kept, at });
   }
 
   if (list.length > 1) {
