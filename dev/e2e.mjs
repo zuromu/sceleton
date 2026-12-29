@@ -546,6 +546,19 @@ await sw.evaluate((n) => chrome.notifications.clear(n), `event|${soonId}|3`);
 await sendFromPage(app, { type: 'refresh' });
 ok((await sentFor()).length === 0, 'and not again at the next sync');
 
+// Chrome stops the worker when SCeLE takes more than 30 seconds to answer. The worker has to
+// give up before that, or the reminders are never planned.
+await sw.evaluate(async () => {
+  for (const a of await chrome.alarms.getAll()) if (a.name.startsWith('remind|')) await chrome.alarms.clear(a.name);
+  self.__real = { fetch: self.fetch, timeout: AbortSignal.timeout };
+  AbortSignal.timeout = (ms) => { self.__limit = ms; return self.__real.timeout.call(AbortSignal, 200); };
+  self.fetch = (url, { signal } = {}) => new Promise((_, no) => signal?.addEventListener('abort', () => no(signal.reason)));
+});
+await Promise.race([sendFromPage(app, { type: 'refresh' }), wait(4000)]);
+ok((await sw.evaluate(() => chrome.alarms.getAll())).filter((a) => a.name.startsWith('remind|')).length >= 10, 'reminders are planned when SCeLE does not answer');
+ok(await sw.evaluate(() => self.__limit) < 30000, 'the worker gives up before Chrome stops it');
+await sw.evaluate(() => { self.fetch = self.__real.fetch; AbortSignal.timeout = self.__real.timeout; });
+
 // a download that gets SCeLE's login page instead of the file is not kept or remembered
 const allDownloads = () => sw.evaluate(() => chrome.downloads.search({}));
 const dlBefore = (await allDownloads()).length;
