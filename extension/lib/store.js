@@ -14,7 +14,7 @@
 //   downloaded { [fileKey]: timestamp }
 //   vaultMarks { [path]: fingerprint }  what was last written for a notes app (see lib/vault.js)
 //   vaultCoursesDone  when the course pages were last written
-//   archived   { attempts: [quiz attempt ids saved], at: { [courseId]: when } }  (Save everything)
+//   archived   { kept: { [courseId]: { [attempt or file]: path } }, at: { [courseId]: when } }  (Save everything)
 //   update     { latest, zip, page, notes, at }  newest release on GitHub (lib/update.js)
 //   updatedTo  version you just updated to, until you've seen the note
 //   settings   see DEFAULT_SETTINGS

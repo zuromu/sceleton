@@ -15,8 +15,8 @@ export function esc(s) {
 export function decode(s) {
   if (!s) return '';
   return String(s)
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&nbsp;/g, ' ');
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&'); // & last: &amp;lt; is the text &lt;
 }
 
 export function stripHtml(s) {
@@ -31,8 +31,14 @@ export function stripHtml(s) {
 // Like stripHtml, but keeps list bullets, table rows and link addresses, so
 // an assignment description still reads properly as plain text.
 export function htmlToText(html) {
-  return stripHtml(String(html ?? '')
+  // Program code keeps its line breaks and indentation, or Python loses its meaning.
+  const code = [];
+  const text = stripHtml(String(html ?? '')
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, (_, inner) => {
+      code.push(decode(inner.replace(/<br[^>]*>/gi, '\n').replace(/<[^>]+>/g, '')).replace(/^\n+|\s+$/g, ''));
+      return `\n\uE000${code.length - 1}\uE000\n`;
+    })
     .replace(/<sup[^>]*>([\s\S]*?)<\/sup>/gi, '^$1') // M<sup>3</sup> is M^3, not M3
     .replace(/<sub[^>]*>([\s\S]*?)<\/sub>/gi, '_$1')
     .replace(/<li[^>]*>/gi, '\n- ')
@@ -42,6 +48,7 @@ export function htmlToText(html) {
       const text = label.replace(/<[^>]+>/g, '').trim();
       return !text || text === href ? href : `${text} (${href})`;
     }));
+  return text.replace(/\uE000(\d+)\uE000/g, (_, i) => `\`\`\`\n${code[i]}\n\`\`\``);
 }
 
 // "in 3h 12m", "2d 4h ago"
@@ -120,14 +127,31 @@ export function fmtSize(bytes) {
 }
 
 // Turns any text into something safe to use as a file or folder name.
+// Chrome refuses a download whose name has invisible characters (they come along
+// when a title is pasted from Word), half an emoji, or a space or dot at the end.
 export function safeName(s) {
-  const name = stripHtml(s)
+  const trim = (t) => t.replace(/^[\s.~-]+|[\s.-]+$/g, '');
+  const name = trim(stripHtml(s)
     .replace(/\s*:\s*/g, ' - ')
     .replace(/[\\/*?"<>|\n\r\t]+/g, '-')
-    .replace(/\s+/g, ' ')
-    .replace(/^[\s.-]+|[\s.-]+$/g, '');
+    .replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, '')
+    .replace(/\s+/g, ' '));
   const ext = (name.match(/\.\w{1,8}$/) || [''])[0]; // a long name keeps its .pdf
-  return (name.length > 80 ? name.slice(0, 80 - ext.length) + ext : name) || 'untitled';
+  const short = name.length > 80 ? trim(name.slice(0, 80 - ext.length).replace(/[\uD800-\uDBFF]$/, '')) + ext : name;
+  return short.replace(/^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i, '$1_') || 'untitled'; // names Windows keeps for itself
+}
+
+// Two files can't share a name in one folder: the second becomes "Notes (1).pdf",
+// as Chrome does it. `used` is a Set that remembers what is taken.
+export function freeName(used, folder, name) {
+  const ext = (name.match(/\.\w{1,8}$/) || [''])[0];
+  const base = name.slice(0, name.length - ext.length);
+  let free = name;
+  for (let n = 1; used.has(`${folder}/${free}`.toLowerCase()); n++) {
+    free = `${base.slice(0, 80 - ext.length - ` (${n})`.length)} (${n})${ext}`;
+  }
+  used.add(`${folder}/${free}`.toLowerCase());
+  return free;
 }
 
 // Tiny fuzzy matcher for the search palette. Returns a score, or 0 if no match.
