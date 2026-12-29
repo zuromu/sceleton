@@ -197,7 +197,7 @@ await app.waitForSelector('.section');
 await app.waitForSelector('.course-head');
 const freshRows = await app.locator('.row.is-fresh').count();
 ok(freshRows === 1, 'the new slides are highlighted on the course page');
-if (!LIMITED) ok(await app.locator('.files li').count() >= 3, 'folder files are listed');
+ok(await app.locator('.files li').count() >= 3, `folder files are listed (${await app.locator('.files li').count()})`);
 if (SHOTS && !LIMITED) await app.screenshot({ path: join(shots, 'course.png'), fullPage: false });
 await wait(300);
 ok(!(await storage('fresh')).fresh?.[101], 'opening the course clears its "new" marker');
@@ -214,11 +214,20 @@ const asked = await sw.evaluate(() => self.__asked);
 const names = asked.map((o) => o.filename || '(name chosen by SCeLE)');
 console.log('       e.g.', names.slice(0, 2).join(' | '));
 ok(asked.length >= (LIMITED ? 10 : 22), `downloaded every file in the course (${asked.length})`);
+ok(names.some((n) => /^SCeLE\/PBP KI\/Week 2 - Models, views and templates\/Lab 1 starter code\/src\/(views|tests)\.py$/.test(n)), 'files land in Downloads/SCeLE/<course>/<section>/<folder>/...');
 if (!LIMITED) {
-  ok(names.some((n) => /^SCeLE\/PBP KI\/Week 2 - Models, views and templates\/Lab 1 starter code\/src\/(views|tests)\.py$/.test(n)), 'files land in Downloads/SCeLE/<course>/<section>/<folder>/...');
   ok(names.includes('SCeLE/PBP KI/Week 1 - Web and Django basics/W01 Web and Django basics.pdf'), 'slides keep their real file name');
 } else {
-  ok(asked.every((o) => !o.filename && /redirect=1/.test(o.url)), 'in HTML mode, files are fetched through the SCeLE file link');
+  ok(asked.every((o) => (/mod_folder/.test(o.url) ? o.filename && !o.url.includes('?') : !o.filename && /redirect=1/.test(o.url))), 'in HTML mode, slides are fetched through the SCeLE file link and folder files by name');
+  const opened = async () => (await (await fetch(`${MOCK}/__dev/folders`)).json()).length;
+  const before = await opened();
+  await sw.evaluate(async () => {
+    const { contents } = await chrome.storage.local.get('contents');
+    for (const c of Object.values(contents)) c.at = 0; // old, so every course page is read again
+    await chrome.storage.local.set({ contents });
+  });
+  await sendFromPage(app, { type: 'refresh' });
+  ok(Object.values((await storage('contents')).contents).some((c) => c.at > 0) && before > 0 && await opened() === before, `a normal sync doesn't open known folders again (${before} opened)`);
 }
 ok(asked.every((o) => o.conflictAction === 'uniquify'), 'downloads never replace a file you already have');
 await until(async () => Object.keys((await storage('downloaded')).downloaded || {}).length === asked.length, 10000);
@@ -380,6 +389,8 @@ const clash = await saveCourse(107);
 const targets = clash.links.map((l) => l.path);
 ok(new Set(targets).size === targets.length && targets.every((p) => p in clash.all), `things with the same name are all kept (${targets.length} links, ${targets.length - new Set(targets).size} shared, ${targets.filter((p) => !(p in clash.all)).length} missing)`);
 const topicsOf = clash.links.filter((l) => /Questions\//.test(l.path)).map((l) => `${l.label}=${/Post number (\d+)/.exec(clash.all[l.path])?.[1]}`);
+ok(clash.links.some((l) => /\/Past exams\/UTS 2025\.pdf$/.test(l.path)), 'a folder shown open on the course page is saved too');
+ok(clash.links.some((l) => /\/Week 1 – Intro\.pdf$/.test(l.path)), 'a file name with a long dash stays whole');
 ok(topicsOf.join() === 'Tugas 1=81,Tugas 1=82,Tugas 2=83', `forum topics keep their own title and text (${topicsOf.join(', ')})`);
 ok(/Questions, Gone/.test(clash.report), 'a topic that cannot be opened is named, and the others are saved');
 ok(targets.some((p) => /Emoji .+\.html$/.test(p)), 'a title with invisible characters is saved too');

@@ -172,6 +172,17 @@ function normalizeContents(sections) {
   })).filter((s) => s.modules.length);
 }
 
+// The files of a folder, from its own page or from a folder shown open on the course page.
+// The address holds the path: /pluginfile.php/123/mod_folder/content/0/src/main.py
+function folderFiles(root) {
+  return [...root.querySelectorAll('a[href*="/mod_folder/content/"]')].map((a) => {
+    const url = new URL(a.getAttribute('href'), SCELE_URL);
+    url.search = '';
+    const parts = url.pathname.split('/mod_folder/content/')[1].split('/').slice(1).map(decodeURIComponent);
+    return { name: parts.pop(), path: parts.join('/'), size: 0, url: url.href, time: 0, mime: '' };
+  });
+}
+
 // Picks sections and activities out of a course page's HTML.
 // Works with the Moodle 3.x and 4.x course page layouts.
 export function parseCoursePage(html, baseUrl = SCELE_URL) {
@@ -192,12 +203,14 @@ export function parseCoursePage(html, baseUrl = SCELE_URL) {
         name = clone.textContent.trim();
       } else if (link) {
         name = link.textContent.trim();
+      } else {
+        name = (li.querySelector('.fp-filename')?.textContent || '').trim(); // a folder shown open
       }
       const id = Number((li.id.match(/module-(\d+)/) || [])[1] || li.dataset.id || 0);
       const url = link ? new URL(link.getAttribute('href'), baseUrl).href : '';
       const files = type === 'resource' && id
         ? [{ name: '', path: '', size: 0, url: `${baseUrl}/mod/resource/view.php?id=${id}&redirect=1`, time: 0, mime: '' }]
-        : [];
+        : type === 'folder' ? folderFiles(li) : [];
       return { id, name, modname: type, url, files };
     }).filter((m) => m.id && m.modname !== 'label');
     const secId = Number((sec.id.match(/section-(\d+)/) || [])[1] ?? i);
@@ -206,7 +219,9 @@ export function parseCoursePage(html, baseUrl = SCELE_URL) {
 }
 
 // Returns { sections, via: 'api' | 'page' }
-export async function getContents(courseId) {
+// The course page only names a folder, so its files are read from the folder's own page.
+// `before` is what we had: without `force`, a folder we already know isn't opened again.
+export async function getContents(courseId, { before = [], force = false } = {}) {
   try {
     const data = await call('core_course_get_contents', { courseid: courseId });
     return { sections: normalizeContents(data), via: 'api' };
@@ -214,7 +229,20 @@ export async function getContents(courseId) {
     if (!(e instanceof Unavailable) || !htmlParser) throw e;
   }
   const html = await get(`/course/view.php?id=${courseId}`);
-  return { sections: await htmlParser('course', html), via: 'page' };
+  const sections = await htmlParser('course', html);
+  const known = new Map(before.flatMap((s) => s.modules).map((m) => [m.id, m.files]));
+  for (const m of sections.flatMap((s) => s.modules)) {
+    if (m.modname !== 'folder' || m.files.length || !m.url) continue;
+    m.files = known.get(m.id) || [];
+    if (m.files.length && !force) continue;
+    try {
+      m.files = await htmlParser('folder', await get(m.url.replace(SCELE_URL, '')));
+    } catch (e) {
+      if (e instanceof NotLoggedIn) throw e;
+      console.warn('Sceleton: could not read folder', m.id, e);
+    }
+  }
+  return { sections, via: 'page' };
 }
 
 // ------------------------------------------------------------ notifications (the bell icon)
@@ -399,6 +427,7 @@ export async function getCourseGrades(courseId) {
 
 export const PARSERS = {
   course: (html) => parseCoursePage(html),
+  folder: (html) => folderFiles(new DOMParser().parseFromString(html, 'text/html')),
   gradeOverview: parseGradeOverview,
   userReport: parseUserReport,
 };
