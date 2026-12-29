@@ -11,6 +11,17 @@ const word = (n) => WORDS[n] || String(n);
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const things = (n) => (n === 1 ? 'thing' : 'things');
 
+// A redraw replaces every element on the page. This puts you back on the one you were using.
+export function keepFocus(redraw) {
+  const old = document.activeElement;
+  const mark = (el) => [el.tagName, el.getAttribute('href'), ...Object.entries(el.dataset)].join('|');
+  const twins = () => [...document.querySelectorAll('a, button, input, select, [tabindex]')].filter((el) => mark(el) === mark(old));
+  const i = twins().indexOf(old);
+  redraw();
+  const el = old.isConnected || i < 0 ? null : twins()[i];
+  el?.focus({ preventScroll: true });
+}
+
 export const hue = (id) => `--hue:${courseHue(id)}`;
 
 // The big sentence at the top: what matters right now, in plain words.

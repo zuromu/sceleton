@@ -4,7 +4,7 @@ import * as store from '../lib/store.js';
 import * as data from '../lib/data.js';
 import { urls } from '../lib/scele.js';
 import { icon, logo } from '../lib/icons.js';
-import { summary, spine, groupedList } from '../lib/views.js';
+import { summary, spine, groupedList, keepFocus } from '../lib/views.js';
 import { esc, now, rel, DAY } from '../lib/util.js';
 import { available } from '../lib/update.js';
 
@@ -19,7 +19,7 @@ function openTab(url) {
   window.close();
 }
 
-function render() {
+function draw() {
   const auth = db.auth || {};
   const head = `<header>
     <span class="brand">${logo(22)}Sceleton</span>
@@ -69,6 +69,8 @@ function render() {
     </footer>
     <div class="stamp">${db.events.at ? `Synced ${esc(rel(db.events.at))}` : ''}</div>`;
 }
+
+const render = () => keepFocus(draw);
 
 async function sync() {
   if (syncing) return;

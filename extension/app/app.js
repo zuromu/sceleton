@@ -15,7 +15,7 @@ import * as archive from '../lib/archive.js';
 import * as updates from '../lib/update.js';
 import { coursePath } from '../lib/vault.js';
 import { icon, logo } from '../lib/icons.js';
-import { summary, spine, eventRow, groupedList, hue } from '../lib/views.js';
+import { summary, spine, eventRow, groupedList, hue, keepFocus } from '../lib/views.js';
 import {
   esc, now, rel, relShort, fmtDate, fmtTime, fmtLongDate, heat, moduleLabel, fmtSize,
   DAY, HOUR, fuzzy, buildIcs, stripHtml, dayLabel, safeName,
@@ -527,9 +527,12 @@ function render() {
   renderQueued = true;
   // Batch several changes into one redraw. (Not requestAnimationFrame: that
   // pauses in background tabs, and this page should stay current there too.)
-  queueMicrotask(() => {
+  queueMicrotask(() => keepFocus(() => {
     renderQueued = false;
     $('#side').innerHTML = sidebar();
+    // Not while you are typing: replacing the field would save half a folder name.
+    const typing = $('#main input[type="text"]:focus');
+    if (typing && typing.value !== typing.defaultValue) return;
     const r = route();
     let html;
     if (r.page === 'settings') html = settingsPage();
@@ -547,7 +550,7 @@ function render() {
     }
     const pageName = PAGES.find((p) => p[0] === r.page)?.[1];
     document.title = r.page === 'home' || !pageName ? 'Sceleton' : `Sceleton: ${pageName}`;
-  });
+  }));
 }
 
 function applyTheme() {
@@ -1217,7 +1220,9 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('.picker')) {
-    if (!$('.exporter[data-busy]')) $('#overlay').innerHTML = '';
+    const saver = $('[data-save-hide], [data-save-close]');
+    if (saver) saver.click();
+    else if (!$('.exporter[data-busy]')) $('#overlay').innerHTML = '';
     return;
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
