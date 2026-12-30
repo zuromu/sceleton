@@ -151,18 +151,13 @@ export const FRESH_FOR = 14 * 86400;
 export async function syncGrades() {
   const [list, courses] = await Promise.all([scele.getGradeOverview(), store.get('courses', { list: [] })]);
   const names = Object.fromEntries(courses.list.map((c) => [c.id, c]));
-  const grades = await store.get('grades', {});
-  grades.list = list.map((g) => ({ ...g, name: g.name || names[g.courseId]?.fullname || `Course ${g.courseId}` }));
-  grades.at = now();
-  await store.set('grades', grades);
-  return grades;
+  const named = list.map((g) => ({ ...g, name: g.name || names[g.courseId]?.fullname || `Course ${g.courseId}` }));
+  return store.update('grades', (grades) => ({ details: grades.details, list: named, at: now() }));
 }
 
 export async function syncCourseGrades(courseId) {
   const items = await scele.getCourseGrades(courseId);
-  const grades = await store.get('grades', {});
-  grades.details = { ...(grades.details || {}), [courseId]: { items, at: now() } };
-  await store.set('grades', grades);
+  await store.update('grades', (grades) => ({ ...grades, details: { ...grades.details, [courseId]: { items, at: now() } } }));
   return items;
 }
 

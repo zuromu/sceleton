@@ -18,6 +18,8 @@ run() {
 }
 
 status=0
+echo "== reminders in random order"
+node reminders_random.mjs 2> /dev/null || status=1
 if [ "${1:-}" != "--limited" ]; then
   echo "== full API"
   run || status=1

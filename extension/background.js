@@ -174,6 +174,7 @@ async function remind(eventId, hours) {
   const e = list.find((x) => String(x.id) === eventId);
   if (!e || done[e.id] || settings.hiddenTypes.includes(e.modname)) return;
   const left = e.time - now();
+  if (left <= 0) return; // Chrome sets off old alarms when it opens, too late to be of use
   notify(`event|${e.id}|${hours}`, {
     title: left < HOUR ? `${e.name} is due ${rel(e.time)}` : `Due ${rel(e.time)}: ${e.name}`,
     message: e.course,
