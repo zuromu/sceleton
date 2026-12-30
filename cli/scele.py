@@ -59,6 +59,8 @@ MODULE_ICONS = {
 
 def http_error_text(e):
     """The error text from `requests` has the whole address in it, token included."""
+    if not isinstance(e, requests.HTTPError):
+        return "the connection broke off"
     return f"SCeLE answered {e.response.status_code if e.response is not None else 'with an error'}"
 
 
@@ -598,15 +600,40 @@ def download(cli, f, dest):
         ctype = r.headers.get("content-type", "")
         if "json" in ctype or ("text/html" in ctype and dest.suffix.lower() not in (".html", ".htm")):
             raise SceleError(f"Couldn't download {dest.name} (SCeLE sent back a page instead of the file).")
-        with open(tmp, "wb") as fh:
-            for chunk in r.iter_content(65536):
-                fh.write(chunk)
-    tmp.replace(dest)
+        try:
+            with open(tmp, "wb") as fh:
+                for chunk in r.iter_content(65536):
+                    fh.write(chunk)
+            tmp.replace(dest)
+        except BaseException:  # stopped, cut off or a full disk: leave no half file
+            tmp.unlink(missing_ok=True)
+            raise
     if f.get("timemodified"):
         os.utime(dest, (f["timemodified"], f["timemodified"]))
 
 
 SYNC_RECORD = ".scele-sync.json"
+
+
+def is_our_download(f, dest):
+    """Exactly this version, untouched: download() gives a file the time it has on
+    SCeLE, and any edit changes that."""
+    return bool(f.get("timemodified")) and int(dest.stat().st_mtime) == f["timemodified"]
+
+
+def seen(f, dest):
+    st = dest.stat()
+    return {"remote": [f.get("filesize") or 0, f.get("timemodified") or 0], "local": [st.st_size, int(st.st_mtime)]}
+
+
+def save_record(path, record):
+    """In one step, so a full disk or a sudden stop leaves the old one whole."""
+    tmp = path.with_name(path.name + ".part")
+    try:
+        tmp.write_text(json.dumps(record, indent=1))
+        tmp.replace(path)
+    except OSError:  # nothing is lost: the next sync recognises the files by their time
+        tmp.unlink(missing_ok=True)
 
 
 def sync_action(f, dest, rec):
@@ -617,6 +644,8 @@ def sync_action(f, dest, rec):
     st = dest.stat()
     local = [st.st_size, int(st.st_mtime)]
     remote = [f.get("filesize") or 0, f.get("timemodified") or 0]
+    if is_our_download(f, dest):
+        return "skip"
     if rec is None:
         # Not downloaded by this version, so we can't tell if you changed it.
         same = (not remote[0] or local[0] == remote[0]) and remote[1] <= st.st_mtime + 1
@@ -647,41 +676,41 @@ def cmd_sync(cli, args):
             contents = list(pool.map(lambda c: cli.call("core_course_get_contents", courseid=c["id"]), courses))
 
     new, same, failed = [], 0, 0
-    for course, sections in zip(courses, contents):
-        used = set()
-        for rel_path, f in collect_files(sections):
-            rel_path = unique_path(rel_path, used)
-            dest = root / safe_name(course["shortname"]) / rel_path
-            key = str(dest.relative_to(root))
-            action = sync_action(f, dest, record.get(key))
-            if action == "skip":
-                same += 1
-                continue
-            target = dest
-            if action == "beside":
-                target = dest.with_name(f"{dest.stem} (new){dest.suffix}")
-            label = f"{course['shortname']}/{rel_path.parent / target.name}"
-            if args.dry_run:
-                new.append(label)
-                continue
-            try:
-                with console.status(f"Downloading {escape(rel_path.name)}..."):
-                    download(cli, f, target)
-                new.append(label)
-                if action == "download":
-                    st = dest.stat()
-                    local = [st.st_size, int(st.st_mtime)]
-                else:
+    try:
+        for course, sections in zip(courses, contents):
+            used = set()
+            for rel_path, f in collect_files(sections):
+                rel_path = unique_path(rel_path, used)
+                dest = root / safe_name(course["shortname"]) / rel_path
+                key = str(dest.relative_to(root))
+                action = sync_action(f, dest, record.get(key))
+                if action == "skip":
+                    same += 1
+                    if is_our_download(f, dest):
+                        record[key] = seen(f, dest)
+                    continue
+                target = dest
+                if action == "beside":
+                    target = dest.with_name(f"{dest.stem} (new){dest.suffix}")
+                label = f"{course['shortname']}/{rel_path.parent / target.name}"
+                if args.dry_run:
+                    new.append(label)
+                    continue
+                try:
+                    with console.status(f"Downloading {escape(rel_path.name)}..."):
+                        download(cli, f, target)
+                    new.append(label)
                     local = record.get(key, {}).get("local", [0, 0])
-                record[key] = {"remote": [f.get("filesize") or 0, f.get("timemodified") or 0], "local": local}
-            except (SceleError, requests.RequestException) as e:
-                failed += 1
-                why = http_error_text(e) if isinstance(e, requests.HTTPError) else e
-                console.print(f"[red]✗[/] {escape(label)}: {escape(str(why))}")
-
-    if not args.dry_run and new:
-        root.mkdir(parents=True, exist_ok=True)
-        record_file.write_text(json.dumps(record, indent=1))
+                    record[key] = seen(f, target)
+                    if action == "beside":
+                        record[key]["local"] = local
+                except (SceleError, OSError) as e:  # OSError: also a broken connection and a full disk
+                    failed += 1
+                    why = http_error_text(e) if isinstance(e, requests.RequestException) else e
+                    console.print(f"[red]✗[/] {escape(label)}: {escape(str(why))}")
+    finally:  # also after Ctrl+C: the files that did arrive are remembered
+        if not args.dry_run and record:
+            save_record(record_file, record)
     verb = "Would download" if args.dry_run else "Downloaded"
     for label in new:
         console.print(f"[green]+[/] {escape(label)}")
@@ -947,7 +976,7 @@ def main(argv=None):
     except SceleError as e:
         console.print(f"[red]{escape(str(e))}[/]")
         sys.exit(1)
-    except requests.ConnectionError:
+    except (requests.ConnectionError, requests.Timeout):
         console.print("[red]Can't reach SCeLE. Check your internet, or SCeLE might be down.[/]")
         sys.exit(1)
     except requests.HTTPError as e:
