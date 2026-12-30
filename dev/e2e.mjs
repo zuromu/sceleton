@@ -420,6 +420,21 @@ const ctxMd = await app.evaluate(async () => {
   return exp.renderContext(await exp.collectCourse(course, { db, settings, details: true }));
 });
 ok(/## Past quiz reviews/.test(ctxMd) && /\[my answer\]/.test(ctxMd), 'Export for Claude includes finished quizzes for practice');
+const bigMd = await app.evaluate(async () => {
+  const exp = await import('/lib/export.js');
+  const { SCELE_URL } = await import('/lib/scele.js');
+  const db = await chrome.storage.local.get(null);
+  const course = db.courses.list.find((c) => c.id === 101);
+  const real = db.contents[101].sections.flatMap((s) => s.modules).find((m) => m.modname === 'page').url;
+  const pages = Array.from({ length: 27 }, (_, i) => ({ id: 90001 + i, name: `Page ${i + 1}`, modname: 'page', files: [], url: i === 3 ? `${SCELE_URL}/mod/forum/discuss.php?d=404` : real }));
+  db.contents = { 101: { sections: [{ name: 'Week 1', modules: pages }] } };
+  const task = db.events.list.find((e) => e.modname === 'assign' && e.url);
+  db.events = { list: Array.from({ length: 17 }, (_, i) => ({ ...task, courseId: 101, id: 90101 + i, name: `Task ${i + 1}`, time: Date.now() / 1000 + (i + 1) * 3600 })) };
+  const settings = { ...(await import('/lib/store.js')).DEFAULT_SETTINGS, ...db.settings };
+  return exp.renderContext(await exp.collectCourse(course, { db, settings, details: true }));
+});
+const bigNotes = bigMd.split('## Notes from the export')[1] || '';
+ok(/course pages[^\n]*: Page 4, Page 26, Page 27\./.test(bigNotes) && /assignment descriptions[^\n]*: Task 16, Task 17\./.test(bigNotes), `Export for Claude names what it leaves out (${bigNotes.trim().slice(0, 160)})`);
 
 // ------------------------------------------------------------ 5c. clearing "new" items
 await fetch(`${MOCK}/__dev/add-material?course=102&name=Slides%3A%20Indexes&file=Indexes.pdf`, { method: 'POST' });

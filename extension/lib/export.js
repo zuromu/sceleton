@@ -97,13 +97,18 @@ export async function collectCourse(course, { db, settings, details = true, onPr
 
   if (details) {
     const t = now();
-    const assigns = model.events
+    // The most it reads of each kind. What is left out or can't be read is named at the end of the file.
+    const missing = { assign: [], page: [], quiz: [] };
+    const first = (list, max, kind) => {
+      missing[kind].push(...list.slice(max).map((x) => x.name));
+      return list.slice(0, max);
+    };
+    const assigns = first(model.events
       .filter((e) => e.modname === 'assign' && e.url)
-      .sort((a, b) => Math.abs(a.time - t) - Math.abs(b.time - t))
-      .slice(0, 15)
-      .map((e) => ({ kind: 'assign', key: e.id, url: e.url }));
-    const pages = sections.flatMap((s) => s.modules).filter((m) => m.modname === 'page' && m.url).slice(0, 25)
-      .map((m) => ({ kind: 'page', key: m.id, url: m.url }));
+      .sort((a, b) => Math.abs(a.time - t) - Math.abs(b.time - t)), 15, 'assign')
+      .map((e) => ({ kind: 'assign', key: e.id, url: e.url, name: e.name }));
+    const ofKind = (kind) => sections.flatMap((s) => s.modules).filter((m) => m.modname === kind && m.url);
+    const pages = first(ofKind('page'), 25, 'page').map((m) => ({ kind: 'page', key: m.id, url: m.url, name: m.name }));
     const todo = [...assigns, ...pages];
     let done = 0;
     await pool(todo, 3, async (w) => {
@@ -112,13 +117,14 @@ export async function collectCourse(course, { db, settings, details = true, onPr
         if (text) (w.kind === 'assign' ? model.briefs : model.pages)[w.key] = text;
       } catch (e) {
         if (e instanceof scele.NotLoggedIn) throw e;
+        missing[w.kind].unshift(w.name);
       }
       onProgress({ label: 'Reading assignment descriptions and pages', done: ++done, total: todo.length });
     });
 
     // Quizzes and exams you finished, with the questions, your answers and
     // the right answers, when the lecturer lets you review them. Good for studying.
-    const quizzes = sections.flatMap((s) => s.modules).filter((m) => m.modname === 'quiz' && m.url).slice(0, 15);
+    const quizzes = first(ofKind('quiz'), 15, 'quiz');
     let qd = 0;
     await pool(quizzes, 2, async (m) => {
       try {
@@ -126,11 +132,15 @@ export async function collectCourse(course, { db, settings, details = true, onPr
         if (attempts.length) model.quizzes.push({ id: m.id, name: m.name, attempts });
       } catch (e) {
         if (e instanceof scele.NotLoggedIn) throw e;
+        missing.quiz.unshift(m.name);
       }
       onProgress({ label: 'Reading your finished quizzes', done: ++qd, total: quizzes.length });
     });
     const order = quizzes.map((m) => m.id);
     model.quizzes.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    for (const [kind, what] of [['assign', 'assignment descriptions'], ['page', 'course pages'], ['quiz', 'quiz reviews']]) {
+      if (missing[kind].length) model.notes.push(`These ${what} are not in this file, only on SCeLE: ${missing[kind].join(', ')}.`);
+    }
   }
   return model;
 }
