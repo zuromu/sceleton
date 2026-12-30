@@ -4,7 +4,7 @@ import * as store from '../lib/store.js';
 import * as data from '../lib/data.js';
 import { urls } from '../lib/scele.js';
 import { icon, logo } from '../lib/icons.js';
-import { summary, spine, groupedList, keepFocus } from '../lib/views.js';
+import { summary, spine, groupedList, keepFocus, tickOnce } from '../lib/views.js';
 import { esc, now, rel, DAY } from '../lib/util.js';
 import { available } from '../lib/update.js';
 
@@ -91,7 +91,7 @@ document.addEventListener('click', async (e) => {
   else if (act === 'dash') openTab(DASH + (el.dataset.hash || ''));
   else if (act === 'scele') openTab(urls.home);
   else if (act === 'login') openTab(urls.login);
-  else if (act === 'done') await data.toggleDone(Number(el.dataset.id));
+  else if (act === 'done') await tickOnce(e, () => data.toggleDone(Number(el.dataset.id)));
   else if (act === 'day') openTab(`${DASH}#/deadlines`);
   else if (act === 'seen-all') await store.set('fresh', {});
 });

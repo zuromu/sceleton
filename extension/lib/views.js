@@ -94,6 +94,17 @@ export function spine(events, days = 14, t = now()) {
   }).join('')}</div>`;
 }
 
+// A row you tick off leaves the list, and the next one moves up under the same mouse. So for half a
+// second after a tick a click does nothing: a double click would tick off a deadline you never read.
+// The keyboard (detail 0) presses the button it is on, so it never has to wait.
+let tickedAt = -Infinity;
+export async function tickOnce(e, run) {
+  if (e.detail > 0 && e.timeStamp - tickedAt < 500) return;
+  tickedAt = performance.now();
+  await run();
+  tickedAt = performance.now();
+}
+
 export function eventRow(e, done = {}, { compact = false } = {}) {
   const isDone = !!done[e.id];
   const h = heat(e.time);

@@ -171,6 +171,18 @@ const after = await sw.evaluate(() => chrome.action.getBadgeText({}));
 ok(Number(after) === Number(before) - 1, `badge goes down after ticking off (${before} to ${after})`);
 await app.click('.row:has-text("Lab 6: Normalization") .tick').catch(() => {});
 
+// a double click ticks off one deadline, not also the one that moves up under the mouse
+await wait(700);
+const ticked = (await storage('done')).done || {};
+const tickBox = await app.locator('.row:not(.done) .tick').nth(1).boundingBox();
+for (const start = Date.now(); Date.now() - start < 400; await wait(80)) {
+  await app.mouse.click(tickBox.x + tickBox.width / 2, tickBox.y + tickBox.height / 2);
+}
+await wait(700);
+const more = Object.keys((await storage('done')).done).length - Object.keys(ticked).length;
+ok(more === 1, `a double click ticks off one deadline (${more})`);
+await sw.evaluate((done) => chrome.storage.local.set({ done }), ticked);
+
 // deadlines page
 await app.goto(`${APP}#/deadlines`);
 await app.waitForSelector('.filters');

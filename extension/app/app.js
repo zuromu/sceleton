@@ -15,7 +15,7 @@ import * as archive from '../lib/archive.js';
 import * as updates from '../lib/update.js';
 import { coursePath } from '../lib/vault.js';
 import { icon, logo } from '../lib/icons.js';
-import { summary, spine, eventRow, groupedList, hue, keepFocus } from '../lib/views.js';
+import { summary, spine, eventRow, groupedList, hue, keepFocus, tickOnce } from '../lib/views.js';
 import {
   esc, now, rel, relShort, fmtDate, fmtTime, fmtLongDate, heat, moduleLabel, fmtSize,
   DAY, HOUR, fuzzy, buildIcs, stripHtml, dayLabel, safeName,
@@ -1130,7 +1130,7 @@ document.addEventListener('click', async (e) => {
   else if (act === 'sync') syncNow(true);
   else if (act === 'done') {
     e.preventDefault();
-    await data.toggleDone(id);
+    await tickOnce(e, () => data.toggleDone(id));
   } else if (act === 'day') {
     ui.deadlineCourse = null;
     ui.scrollTo = el.dataset.day === 'late' ? 'd-overdue' : `d-${el.dataset.day}`;
@@ -1147,7 +1147,7 @@ document.addEventListener('click', async (e) => {
     await store.set('fresh', {});
     toast(`Marked ${n} ${n === 1 ? 'item' : 'items'} as seen.`, { label: 'Undo', run: () => store.set('fresh', before) });
   } else if (act === 'seen') {
-    await data.dismissFresh([id]);
+    await tickOnce(e, () => data.dismissFresh([id]));
   } else if (act === 'fresh-all') {
     ui.freshAll = !ui.freshAll;
     render();
