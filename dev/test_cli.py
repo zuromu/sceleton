@@ -124,11 +124,15 @@ class TokenTest(unittest.TestCase):
         cli.call = lambda fn, **p: [{"name": "Week 1", "modules": [{"modname": "resource", "name": "Slides", "contents": [
             {"type": "file", "filename": "missing.pdf", "filesize": 10, "timemodified": 1,
              "fileurl": f"{MOCK}/webservice/pluginfile.php/1/mod_resource/content/0/missing.pdf"}]}]}]
-        cli.s.get = lambda url, **kw: (_ for _ in ()).throw(scele.requests.HTTPError(f"404 for url: {url}", response=scele.requests.Response()))
-        with scele.console.capture() as out:
-            scele.cmd_sync(cli, Namespace(to=tempfile.mkdtemp(), course="PBP", dry_run=False))
-        self.assertIn("failed", out.get())
-        self.assertNotIn("SECRET-TOKEN", out.get())
+        errors = scele.requests
+        for error in [lambda url: errors.HTTPError(f"404 for url: {url}", response=errors.Response()),
+                      lambda url: errors.ConnectionError(f"Max retries exceeded with url: {url}"),
+                      lambda url: errors.ReadTimeout(f"timed out: {url}")]:
+            cli.s.get = lambda url, **kw: (_ for _ in ()).throw(error(url))
+            with scele.console.capture() as out:
+                scele.cmd_sync(cli, Namespace(to=tempfile.mkdtemp(), course="PBP", dry_run=False))
+            self.assertIn("failed", out.get())
+            self.assertNotIn("SECRET-TOKEN", out.get())
 
 
 class LoginTest(unittest.TestCase):
@@ -172,6 +176,55 @@ class SyncTest(unittest.TestCase):
         self.assertTrue((section / "Same name.pdf").exists())
         self.assertTrue((section / "Same name (2).pdf").exists())
         self.assertIn("Downloaded 0 new", self.sync())
+
+    def lecturer_updates_the_slides(self):
+        call = self.cli.call
+
+        def updated(fn, **params):
+            answer = call(fn, **params)
+            for section in answer if fn == "core_course_get_contents" else []:
+                for f in (f for m in section["modules"] for f in m.get("contents", [])):
+                    if f["filename"] == self.slides().name:
+                        f["timemodified"] += 3600
+            return answer
+        self.cli.call = updated
+
+    def assert_the_update_replaces_the_old_file(self):
+        before = self.slides().stat().st_mtime
+        self.lecturer_updates_the_slides()
+        self.sync()
+        self.assertEqual([p.name for p in self.root.rglob("*(new)*")], [])
+        self.assertEqual(self.slides().stat().st_mtime, before + 3600)
+
+    def test_stopping_halfway_remembers_what_is_already_there(self):
+        download, done = scele.download, []
+
+        def stopped_at_the_third(cli, f, dest):
+            if len(done) == 2:
+                raise KeyboardInterrupt
+            download(cli, f, dest)
+            done.append(dest)
+        with mock.patch.object(scele, "download", stopped_at_the_third), self.assertRaises(KeyboardInterrupt):
+            self.sync()
+        self.assertIn(self.slides(), done)
+        self.assert_the_update_replaces_the_old_file()
+
+    def test_a_download_whose_record_was_lost_is_recognised(self):
+        self.sync()
+        (self.root / scele.SYNC_RECORD).unlink()  # the computer went off before it was written
+        self.assertIn("Downloaded 0 new", self.sync())
+        self.assert_the_update_replaces_the_old_file()
+
+    def test_a_full_disk_leaves_no_half_file_and_says_so(self):
+        get = self.cli.s.get
+
+        def full(url, **kw):
+            answer = get(url, **kw)
+            answer.iter_content = lambda size: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+            return answer
+        self.cli.s.get = full
+        self.assertIn("No space left on device", self.sync())
+        self.assertEqual([p.name for p in self.root.rglob("*") if p.is_file()], [])
 
 
 if __name__ == "__main__":
