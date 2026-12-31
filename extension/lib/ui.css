@@ -52,7 +52,8 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
+/* Dark is for screens only: on paper it would be light text on white. */
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --paper: #0F1320;
     --surface: #171C2B;
@@ -72,23 +73,25 @@
     color-scheme: dark;
   }
 }
-:root[data-theme="dark"] {
-  --paper: #0F1320;
-  --surface: #171C2B;
-  --sunken: #20263A;
-  --ink: #E8EBF2;
-  --ink-2: #A0A8BA;
-  --ink-3: #6D758B;
-  --line: #2A3146;
-  --focus: #7D97F2;
-  --cool: #6E92C6;
-  --warm: #E3A43C;
-  --hot: #F0603F;
-  --overdue: #FF7A66;
-  --done: #535B70;
-  --fresh: #4CC08C;
-  --shadow-pop: 0 18px 50px -12px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .3);
-  color-scheme: dark;
+@media screen {
+  :root[data-theme="dark"] {
+    --paper: #0F1320;
+    --surface: #171C2B;
+    --sunken: #20263A;
+    --ink: #E8EBF2;
+    --ink-2: #A0A8BA;
+    --ink-3: #6D758B;
+    --line: #2A3146;
+    --focus: #7D97F2;
+    --cool: #6E92C6;
+    --warm: #E3A43C;
+    --hot: #F0603F;
+    --overdue: #FF7A66;
+    --done: #535B70;
+    --fresh: #4CC08C;
+    --shadow-pop: 0 18px 50px -12px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .3);
+    color-scheme: dark;
+  }
 }
 
 *, *::before, *::after { box-sizing: border-box; }

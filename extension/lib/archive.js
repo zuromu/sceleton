@@ -76,8 +76,8 @@ const linkTo = (path) => path.split('/').map(encodeURIComponent).join('/');
 // ------------------------------------------------------------ snapshots
 
 const PAGE_CSS = `
-:root{color-scheme:light dark;--ink:#1d2125;--ink2:#5c6670;--line:#dee2e6;--bg:#fff;--soft:#f5f6f8;--ok:#1a7f37;--bad:#c62828;--part:#b26a00}
-@media (prefers-color-scheme:dark){:root{--ink:#e8eaed;--ink2:#a5adb5;--line:#3a3f45;--bg:#17191c;--soft:#22262a}}
+:root{color-scheme:light;--ink:#1d2125;--ink2:#5c6670;--line:#dee2e6;--bg:#fff;--soft:#f5f6f8;--ok:#1a7f37;--bad:#c62828;--part:#b26a00}
+@media screen and (prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#e8eaed;--ink2:#a5adb5;--line:#3a3f45;--bg:#17191c;--soft:#22262a}}
 body{font:16px/1.55 -apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--bg);color:var(--ink)}
 .sc-head{border-bottom:1px solid var(--line);padding:14px 24px;font-size:14px;color:var(--ink2);display:flex;flex-wrap:wrap;gap:6px 18px}
 .sc-head b{color:var(--ink)} .sc-head a{color:inherit}

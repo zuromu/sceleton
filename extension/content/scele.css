@@ -1,18 +1,20 @@
 /* Dark mode for SCeLE: flip every colour, then flip pictures back so they look normal. */
-html.sceleton-dark {
-  filter: invert(1) hue-rotate(180deg);
-  background: #fff !important;
-}
-html.sceleton-dark img,
-html.sceleton-dark video,
-html.sceleton-dark picture,
-html.sceleton-dark canvas,
-html.sceleton-dark iframe,
-html.sceleton-dark object,
-html.sceleton-dark embed,
-html.sceleton-dark [style*="background-image"],
-html.sceleton-dark #sceleton-chip {
-  filter: invert(1) hue-rotate(180deg);
+@media screen { /* never on paper: black text would print white */
+  html.sceleton-dark {
+    filter: invert(1) hue-rotate(180deg);
+    background: #fff !important;
+  }
+  html.sceleton-dark img,
+  html.sceleton-dark video,
+  html.sceleton-dark picture,
+  html.sceleton-dark canvas,
+  html.sceleton-dark iframe,
+  html.sceleton-dark object,
+  html.sceleton-dark embed,
+  html.sceleton-dark [style*="background-image"],
+  html.sceleton-dark #sceleton-chip {
+    filter: invert(1) hue-rotate(180deg);
+  }
 }
 
 @font-face {
